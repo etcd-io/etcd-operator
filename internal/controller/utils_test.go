@@ -755,3 +755,44 @@ func TestNormalizeEtcdOptions(t *testing.T) {
 		})
 	}
 }
+
+func TestParseValidityDuration(t *testing.T) {
+	tests := []struct {
+		name        string
+		input       string
+		expected    time.Duration
+		expectedErr bool
+	}{
+		{name: "day suffix", input: "365d", expected: 365 * 24 * time.Hour},
+		{name: "days and hours", input: "100d12h", expected: 100*24*time.Hour + 12*time.Hour},
+		{name: "plain go duration", input: "24h", expected: 24 * time.Hour},
+		{name: "minutes", input: "90m", expected: 90 * time.Minute},
+		{name: "max days", input: "106751d", expected: 106751 * 24 * time.Hour},
+		{name: "empty returns default", input: "", expected: certInterface.DefaultCertManagerValidity},
+		{name: "invalid string", input: "abc", expectedErr: true},
+		{name: "day unit without value", input: "d", expectedErr: true},
+		{name: "zero days are ignored", input: "0d12h", expected: 12 * time.Hour},
+		{name: "zero days alone is below minimum", input: "0d", expectedErr: true},
+		{name: "minimum duration", input: "1h", expected: time.Hour},
+		{name: "below minimum duration", input: "30m", expectedErr: true},
+		{name: "negative duration", input: "-24h", expectedErr: true},
+		{name: "negative days", input: "-1d", expectedErr: true},
+		{name: "fractional days", input: "1.5d", expectedErr: true},
+		{name: "day count overflow", input: "400000000000000000d", expectedErr: true},
+		{name: "day count beyond int64", input: "99999999999999999999d", expectedErr: true},
+		{name: "days plus hours overflow", input: "106751d2562047h", expectedErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			duration, err := parseValidityDuration(tt.input, certInterface.DefaultCertManagerValidity)
+			if tt.expectedErr {
+				require.Error(t, err)
+				assert.ErrorContains(t, err, "failed to parse ValidityDuration")
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.expected, duration)
+		})
+	}
+}
