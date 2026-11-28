@@ -61,6 +61,20 @@ func closeAndCancel(c *clientv3.Client, cancel context.CancelFunc) {
 	cancel()
 }
 
+// withClient runs an etcd operation with a client and a bounded context,
+// closing the client and canceling the context when the operation completes.
+func withClient(cfg ClientConfig, timeout time.Duration, operation func(context.Context, *clientv3.Client) error) error {
+	c, err := clientv3.New(cfg.buildConfig())
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer func() { closeAndCancel(c, cancel) }()
+
+	return operation(ctx, c)
+}
+
 // MemberList is a linearizable call: it goes through Raft consensus, so a
 // successful response confirms the cluster has quorum.
 func MemberList(cfg ClientConfig) (*clientv3.MemberListResponse, error) {
@@ -303,45 +317,31 @@ func MemberHealth(cfg ClientConfig) ([]EpHealth, error) {
 }
 
 func AddMember(cfg ClientConfig, peerURLs []string, learner bool) (*clientv3.MemberAddResponse, error) {
-	c, err := clientv3.New(cfg.buildConfig())
-	if err != nil {
-		return nil, err
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), defaultTimeout)
-	defer func() { closeAndCancel(c, cancel) }()
-
-	if learner {
-		return c.MemberAddAsLearner(ctx, peerURLs)
-	}
-
-	return c.MemberAdd(ctx, peerURLs)
+	var response *clientv3.MemberAddResponse
+	err := withClient(cfg, defaultTimeout, func(ctx context.Context, c *clientv3.Client) error {
+		var err error
+		if learner {
+			response, err = c.MemberAddAsLearner(ctx, peerURLs)
+		} else {
+			response, err = c.MemberAdd(ctx, peerURLs)
+		}
+		return err
+	})
+	return response, err
 }
 
 func PromoteLearner(cfg ClientConfig, learnerId uint64) error {
-	c, err := clientv3.New(cfg.buildConfig())
-	if err != nil {
+	return withClient(cfg, defaultTimeout, func(ctx context.Context, c *clientv3.Client) error {
+		_, err := c.MemberPromote(ctx, learnerId)
 		return err
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), defaultTimeout)
-	defer func() { closeAndCancel(c, cancel) }()
-
-	_, err = c.MemberPromote(ctx, learnerId)
-	return err
+	})
 }
 
 func RemoveMember(cfg ClientConfig, memberID uint64) error {
-	c, err := clientv3.New(cfg.buildConfig())
-	if err != nil {
+	return withClient(cfg, defaultTimeout, func(ctx context.Context, c *clientv3.Client) error {
+		_, err := c.MemberRemove(ctx, memberID)
 		return err
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), defaultTimeout)
-	defer func() { closeAndCancel(c, cancel) }()
-
-	_, err = c.MemberRemove(ctx, memberID)
-	return err
+	})
 }
 
 // Compact compacts the cluster's keyspace to the given revision, dropping the
@@ -350,16 +350,10 @@ func RemoveMember(cfg ClientConfig, memberID uint64) error {
 // WithCompactPhysical), matching the non-blocking step the NOSPACE remediation
 // cycle wants.
 func Compact(cfg ClientConfig, rev int64) error {
-	c, err := clientv3.New(cfg.buildConfig())
-	if err != nil {
+	return withClient(cfg, defaultTimeout, func(ctx context.Context, c *clientv3.Client) error {
+		_, err := c.Compact(ctx, rev)
 		return err
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), defaultTimeout)
-	defer func() { closeAndCancel(c, cancel) }()
-
-	_, err = c.Compact(ctx, rev)
-	return err
+	})
 }
 
 // Defragment defragments the etcd member serving the given endpoint. Unlike
@@ -367,16 +361,10 @@ func Compact(cfg ClientConfig, rev int64) error {
 // db in place, so it targets one endpoint at a time (the NOSPACE remediation
 // cycle defragments one member per reconcile).
 func Defragment(cfg ClientConfig, endpoint string) error {
-	c, err := clientv3.New(cfg.buildConfig())
-	if err != nil {
+	return withClient(cfg, defragTimeout, func(ctx context.Context, c *clientv3.Client) error {
+		_, err := c.Defragment(ctx, endpoint)
 		return err
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), defragTimeout)
-	defer func() { closeAndCancel(c, cancel) }()
-
-	_, err = c.Defragment(ctx, endpoint)
-	return err
+	})
 }
 
 // IsTimedOut reports whether err is a context- or RPC-deadline-exceeded
@@ -388,14 +376,8 @@ func IsTimedOut(err error) bool {
 }
 
 func MoveLeader(cfg ClientConfig, memberId uint64) error {
-	c, err := clientv3.New(cfg.buildConfig())
-	if err != nil {
+	return withClient(cfg, defaultTimeout, func(ctx context.Context, c *clientv3.Client) error {
+		_, err := c.MoveLeader(ctx, memberId)
 		return err
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), defaultTimeout)
-	defer func() { closeAndCancel(c, cancel) }()
-
-	_, err = c.MoveLeader(ctx, memberId)
-	return err
+	})
 }
