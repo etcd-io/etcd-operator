@@ -134,13 +134,13 @@ func (r *EtcdClusterReconciler) reconcileNoSpaceDefragmenting(ctx context.Contex
 
 	if target := pickMemberToDefragment(s.members, findLeaderName(s.health.Members), cycleStarted); target != nil {
 		endpoint := clientEndpointForOrdinal(s.cluster.Name, s.cluster.Namespace, s.dnsDomain, target.Spec.Ordinal, clusterTLSEnabled(s.cluster))
-		logger.Info("[NoSpace] defragmenting member", "member", target.Name, "endpoint", endpoint)
+		logger.Info("[NoSpace] defragmenting member", LogKeyMember, target.Name, LogKeyEndpoint, endpoint)
 		err := etcdutils.Defragment(etcdutils.ClientConfig{Endpoints: []string{endpoint}, TLS: s.tlsConfig}, endpoint)
 		if err != nil {
 			if !etcdutils.IsTimedOut(err) {
 				return ctrl.Result{}, fmt.Errorf("defragmenting the EtcdMember %q for NOSPACE remediation: %w", target.Name, err)
 			}
-			logger.Error(err, "[NoSpace] defragmentation timed out; the attempt is recorded and not retried this cycle", "member", target.Name)
+			logger.Error(err, "[NoSpace] defragmentation timed out; the attempt is recorded and not retried this cycle", LogKeyMember, target.Name)
 		}
 
 		now := metav1.Now()

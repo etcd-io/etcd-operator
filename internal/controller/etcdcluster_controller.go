@@ -377,10 +377,7 @@ func (r *EtcdClusterReconciler) ensureClusterPrereqs(ctx context.Context, s *rec
 			logger.Error(err, "Failed to create server/peer certificates.")
 		}
 	} else {
-		logger.Info(fmt.Sprintf(
-			"missing TLS config for %s,\n running etcd-cluster without TLS protection is NOT recommended for production.",
-			s.cluster.Name,
-		))
+		logger.Info("missing TLS config, running etcd-cluster without TLS protection is NOT recommended for production.")
 	}
 
 	// Build the operator's etcd-client TLS config (from the server cert Secret).
@@ -406,7 +403,7 @@ func (r *EtcdClusterReconciler) refreshClusterState(ctx context.Context, s *reco
 	var err error
 	s.memberListResp, s.health, err = healthCheck(s.cluster.Name, s.cluster.Namespace, r.ServiceDNSDomain, s.pods, clusterTLSEnabled(s.cluster), s.tlsConfig, logger)
 	if err != nil {
-		logger.Info("health check found errors", "errors", err)
+		logger.Info("health check found errors", "error", err)
 	}
 
 	if s.health != nil {
@@ -459,7 +456,8 @@ func (r *EtcdClusterReconciler) dispatch(ctx context.Context, s *reconcileState)
 		if m.DeletionTimestamp != nil {
 			if !clusterHealthy(s) {
 				// It can't leave without quorum; skip it so step 7 can still start a recovery.
-				log.FromContext(ctx).Error(errClusterUnhealthy, "Skipping a Terminating EtcdMember until the cluster is healthy", "EtcdMember", m.Name)
+				log.FromContext(ctx).Error(errClusterUnhealthy, "Skipping a Terminating EtcdMember until the cluster is healthy",
+					LogKeyMember, m.Name)
 				continue
 			}
 			if err := r.markMemberTerminating(ctx, m); err != nil {
@@ -621,7 +619,7 @@ func (r *EtcdClusterReconciler) updateConfig(ctx context.Context, s *reconcileSt
 		return ctrl.Result{}, nil
 	}
 
-	logger.Info("a member with outdated config found", "member", member.Name)
+	logger.Info("a member with outdated config found", LogKeyMember, member.Name)
 	member.Status.Phase = ecv1alpha1.EtcdMemberRecreating
 	if err := r.Status().Update(ctx, member); err != nil {
 		return ctrl.Result{}, err
@@ -675,7 +673,7 @@ func (r *EtcdClusterReconciler) scaleCluster(ctx context.Context, s *reconcileSt
 
 	// Scale in: always the highest ordinal (requirement 2).
 	highest := s.members[len(s.members)-1]
-	logger.Info("[Scale in] deleting the highest-ordinal EtcdMember", "member", highest.Name)
+	logger.Info("[Scale in] deleting the highest-ordinal EtcdMember", LogKeyMember, highest.Name)
 	if err := r.Delete(ctx, &highest); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -702,13 +700,13 @@ func (r *EtcdClusterReconciler) upgradeCluster(ctx context.Context, s *reconcile
 	}
 	memberToUpgrade := pickMemberToUpgrade(s.members, healthInfo, targetVersion)
 	if memberToUpgrade == nil {
-		logger.V(1).Info("All members are at desired version", "version", targetVersion)
+		logger.Info("All members are at desired version", "version", targetVersion)
 		return ctrl.Result{}, nil
 	}
 
 	logger.Info(
 		"[Upgrade] marking member for recreation",
-		"member", memberToUpgrade.Name,
+		LogKeyMember, memberToUpgrade.Name,
 		"targetVersion", targetVersion, "currentVersion", memberToUpgrade.Spec.Version,
 	)
 
@@ -760,7 +758,7 @@ func (r *EtcdClusterReconciler) updateStatus(ctx context.Context, s *reconcileSt
 		s.cluster.Status.Members = make([]ecv1alpha1.MemberStatus, 0, len(s.memberListResp.Members))
 		for _, member := range s.memberListResp.Members {
 			memberStatus := ecv1alpha1.MemberStatus{
-				ID:   fmt.Sprintf("%x", member.ID),
+				ID:   etcdutils.MemberIDHex(member.ID),
 				Name: member.Name,
 			}
 			if health, ok := memberHealth[member.Name]; ok {
@@ -776,7 +774,7 @@ func (r *EtcdClusterReconciler) updateStatus(ctx context.Context, s *reconcileSt
 
 		_, leaderStatus := etcdutils.FindLeaderStatus(memberHealth, logger)
 		if leaderStatus != nil {
-			s.cluster.Status.LeaderID = fmt.Sprintf("%x", leaderStatus.Leader)
+			s.cluster.Status.LeaderID = etcdutils.MemberIDHex(leaderStatus.Leader)
 			s.cluster.Status.CurrentVersion = leaderStatus.Version
 		} else {
 			for _, health := range memberHealth {
