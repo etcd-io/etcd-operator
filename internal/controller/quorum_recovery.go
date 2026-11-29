@@ -192,7 +192,7 @@ func (r *EtcdClusterReconciler) recreateSurvivorWithForceNewCluster(ctx context.
 	pod := findPodForEtcdMember(s, survivor)
 	switch {
 	case pod == nil:
-		logger.Info("[Quorum recovery] creating the survivor's Pod with "+forceNewClusterFlag, "member", survivor.Name)
+		logger.Info("[Quorum recovery] creating the survivor's Pod with "+forceNewClusterFlag, LogKeyMember, survivor.Name)
 		r.publishQuorumRecoveryStarted(s, survivor)
 		// etcd ignores the initial cluster once its data directory exists, so
 		// it only lists the survivor, the one member of the new cluster.
@@ -211,9 +211,9 @@ func (r *EtcdClusterReconciler) recreateSurvivorWithForceNewCluster(ctx context.
 		// this branch — nothing to do, just wait.
 	case pod.DeletionTimestamp != nil:
 		// Pod deletion from a previous pass is still in flight.
-		logger.Info("[Quorum recovery] waiting for the survivor's Pod to be deleted", "pod", pod.Name)
+		logger.Info("[Quorum recovery] waiting for the survivor's Pod to be deleted", LogKeyPod, pod.Name)
 	default:
-		logger.Info("[Quorum recovery] deleting the survivor's Pod to restart it with "+forceNewClusterFlag, "pod", pod.Name)
+		logger.Info("[Quorum recovery] deleting the survivor's Pod to restart it with "+forceNewClusterFlag, LogKeyPod, pod.Name)
 		r.publishQuorumRecoveryStarted(s, survivor)
 		if err := r.Delete(ctx, pod); err != nil && !apierrors.IsNotFound(err) {
 			return fmt.Errorf("failed to delete Pod %q: %w", pod.Name, err)
@@ -244,7 +244,7 @@ func (r *EtcdClusterReconciler) terminateOtherMembers(ctx context.Context, s *re
 		if m.Name == survivor.Name {
 			continue
 		}
-		logger.Info("[Quorum recovery] terminating member", "member", m.Name)
+		logger.Info("[Quorum recovery] terminating member", LogKeyMember, m.Name)
 		if err := r.finalizeClusterMember(ctx, m); err != nil {
 			return fmt.Errorf("failed to terminate EtcdMember %q: %w", m.Name, err)
 		}

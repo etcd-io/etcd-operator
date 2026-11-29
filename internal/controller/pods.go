@@ -118,7 +118,8 @@ func isPodReady(pod *corev1.Pod) bool {
 // using an exponential back-off.  It is provided as a utility; the primary
 // reconcile paths do not block on it, relying on natural requeueing instead.
 func waitForPodReady(ctx context.Context, logger logr.Logger, c client.Client, podName, namespace string) error {
-	logger.Info("Waiting for pod to become ready", "name", podName, "namespace", namespace)
+	logger = logger.WithValues(LogKeyPod, podName, LogKeyNamespace, namespace)
+	logger.Info("Waiting for pod to become ready")
 
 	backoff := wait.Backoff{
 		Duration: 3 * time.Second,
@@ -132,10 +133,10 @@ func waitForPodReady(ctx context.Context, logger logr.Logger, c client.Client, p
 			return false, err
 		}
 		if isPodReady(pod) {
-			logger.Info("Pod is ready", "name", podName, "namespace", namespace)
+			logger.Info("Pod is ready")
 			return true, nil
 		}
-		logger.Info("Pod is not ready yet", "name", podName, "namespace", namespace)
+		logger.Info("Pod is not ready yet")
 		return false, nil
 	})
 	if err != nil {
@@ -499,6 +500,6 @@ func createMemberPod(
 		return err
 	}
 
-	logger.Info("Creating member pod", "name", podName, "ordinal", member.Spec.Ordinal, "state", initialClusterState, "initialCluster", initialCluster)
+	logger.Info("Creating member pod", LogKeyPod, podName, "ordinal", member.Spec.Ordinal, "state", initialClusterState, "initialCluster", initialCluster)
 	return c.Create(ctx, pod)
 }

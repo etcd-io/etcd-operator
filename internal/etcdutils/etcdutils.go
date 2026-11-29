@@ -53,12 +53,17 @@ func (c ClientConfig) buildConfig() clientv3.Config {
 	}
 }
 
-// closeAndCancel closes etcd client and cancels context
+// closeAndCancel closes etcd client and cancels context.
 func closeAndCancel(c *clientv3.Client, cancel context.CancelFunc) {
 	if err := c.Close(); err != nil {
 		log.Log.Error(err, "failed to close client")
 	}
 	cancel()
+}
+
+// MemberIDHex renders an etcd member ID as the lowercase hex string.
+func MemberIDHex(id uint64) string {
+	return fmt.Sprintf("%x", id)
 }
 
 // MemberList is a linearizable call: it goes through Raft consensus, so a

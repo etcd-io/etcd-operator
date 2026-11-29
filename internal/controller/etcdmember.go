@@ -56,7 +56,8 @@ func (r *EtcdClusterReconciler) reconcileEtcdMember(
 	state *reconcileState,
 	member *ecv1alpha1.EtcdMember,
 ) (ctrl.Result, error) {
-	log.FromContext(ctx).Info("Reconciling an EtcdMember", "EtcdMember", member.Name, "EtcdMemberSpec", member.Spec)
+	ctx = log.IntoContext(ctx, log.FromContext(ctx).WithValues(LogKeyMember, member.Name))
+	log.FromContext(ctx).Info("Reconciling an EtcdMember", "spec", member.Spec)
 
 	defer func() {
 		if member.DeletionTimestamp == nil {
@@ -261,7 +262,7 @@ func (r *EtcdClusterReconciler) handleCorruptAlarm(ctx context.Context, s *recon
 		return ctrl.Result{}, nil
 	}
 	alarm := s.health.Alarms[i]
-	logger := log.FromContext(ctx).WithValues("memberID", fmt.Sprintf("%x", alarm.MemberID))
+	logger := log.FromContext(ctx).WithValues(LogKeyMemberID, etcdutils.MemberIDHex(alarm.MemberID))
 	logger.Info("CORRUPT alarm found")
 	if alarm.MemberID == 0 {
 		// The only case that etcd may raise a CORRUPT alarm with 0 MemberID
@@ -280,19 +281,19 @@ func (r *EtcdClusterReconciler) handleCorruptAlarm(ctx context.Context, s *recon
 	if member != nil {
 		// Replacing is persisted before the removal so an interruption can't strand a removed member as Ready.
 		if member.Status.Phase != ecv1alpha1.EtcdMemberReplacing {
-			logger.Info("replacing a corrupted EtcdMember", "EtcdMember", member.Name)
+			logger.Info("replacing a corrupted EtcdMember", LogKeyMember, member.Name)
 			if err := r.markMemberReplacing(ctx, member); err != nil {
 				return ctrl.Result{}, err
 			}
 		}
-		logger.Info("Removing etcd member for handling CORRUPT alarm", "EtcdMember", member.Name)
+		logger.Info("Removing etcd member for handling CORRUPT alarm", LogKeyMember, member.Name)
 		if err := removeEtcdNode(s, member); err != nil {
 			return ctrl.Result{}, err
 		}
 
 		// gofail: var corruptAlarmAfterMemberRemove struct{}
 	} else if j := slices.IndexFunc(s.members, func(m ecv1alpha1.EtcdMember) bool {
-		return m.Status.MemberID == fmt.Sprintf("%x", alarm.MemberID)
+		return m.Status.MemberID == etcdutils.MemberIDHex(alarm.MemberID)
 	}); j >= 0 {
 		// Once the node is removed, only the retained Status.MemberID still names its EtcdMember.
 		member = &s.members[j]
@@ -443,7 +444,7 @@ func (r *EtcdClusterReconciler) reconcileProvisioning(
 	}
 
 	// 8. Completion: healthy voting member — mark it Ready.
-	log.FromContext(ctx).Info("Marking EtcdMember Ready", "EtcdMember", member.Name)
+	log.FromContext(ctx).Info("Marking EtcdMember Ready")
 	if err := r.markMemberReady(ctx, member); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -483,7 +484,7 @@ func (r *EtcdClusterReconciler) reconcileRecreating(
 	if memberPod == nil {
 		// mark Phase=Replacing if RecreateCount >= maxRecreates;
 		if member.Status.RecreateCount >= maxRecreates {
-			logger.Info("[Recreating] RecreateCount exhausted, escalating to Replacing", "member", member.Name, "recreateCount", member.Status.RecreateCount)
+			logger.Info("[Recreating] RecreateCount exhausted, escalating to Replacing", "recreateCount", member.Status.RecreateCount)
 			if err := r.markMemberReplacing(ctx, member); err != nil {
 				return ctrl.Result{}, err
 			}
@@ -491,7 +492,7 @@ func (r *EtcdClusterReconciler) reconcileRecreating(
 		}
 
 		// create new pod if RecreateCount < maxRecreates
-		logger.Info("[Recreating] creating new pod", "member", member.Name)
+		logger.Info("[Recreating] creating new pod")
 		if err := r.createPodForEtcdMember(ctx, state, member, false); err != nil {
 			return ctrl.Result{}, err
 		}
@@ -503,7 +504,7 @@ func (r *EtcdClusterReconciler) reconcileRecreating(
 	health, err := findHealthStatusForEtcdMember(state, member)
 	if err != nil {
 		// Health data unavailable (e.g. member list empty mid-upgrade) — requeue.
-		logger.Info("[Recreating] health status unavailable, requeueing", "member", member.Name, "error", err)
+		logger.Info("[Recreating] health status unavailable, requeueing", "error", err)
 		return ctrl.Result{RequeueAfter: requeueDuration}, nil
 	}
 
@@ -514,7 +515,7 @@ func (r *EtcdClusterReconciler) reconcileRecreating(
 	onTargetVersion := memberPod.Spec.Containers[0].Image == expectedImage
 
 	if health.Health && configMatches && onTargetVersion {
-		logger.Info("[Recreating] member is healthy on target version, marking Ready", "member", member.Name)
+		logger.Info("[Recreating] member is healthy on target version, marking Ready")
 		if err := r.markMemberReady(ctx, member); err != nil {
 			return ctrl.Result{}, err
 		}
@@ -527,15 +528,15 @@ func (r *EtcdClusterReconciler) reconcileRecreating(
 
 		if !timedOut {
 			// Pod is still starting up — give it more time.
-			logger.Info("[Recreating] pod not yet timed out, requeueing", "member", member.Name, "pod", memberPod.Name, "elapsed", time.Since(memberPod.CreationTimestamp.Time), "timeout", podStartTimeout)
+			logger.Info("[Recreating] pod not yet timed out, requeueing", LogKeyPod, memberPod.Name, "elapsed", time.Since(memberPod.CreationTimestamp.Time), "timeout", podStartTimeout)
 			return ctrl.Result{RequeueAfter: requeueDuration}, nil
 		}
 		// Pod has timed out
-		logger.Info("[Recreating] pod timed out", "member", member.Name, "pod", memberPod.Name)
+		logger.Info("[Recreating] pod timed out", LogKeyPod, memberPod.Name)
 
 		// if RecreateCount >=3, set Phase=Replacing
 		if member.Status.RecreateCount >= maxRecreates {
-			logger.Info("[Recreating] RecreateCount exhausted, escalating to Replacing", "member", member.Name, "recreateCount", member.Status.RecreateCount)
+			logger.Info("[Recreating] RecreateCount exhausted, escalating to Replacing", "recreateCount", member.Status.RecreateCount)
 			if err := r.markMemberReplacing(ctx, member); err != nil {
 				return ctrl.Result{}, err
 			}
@@ -546,7 +547,7 @@ func (r *EtcdClusterReconciler) reconcileRecreating(
 	// 5. Best-effort: transfer leadership away to avoid an unnecessary election.
 	if health.Status != nil && health.Status.Leader == health.Status.Header.MemberId {
 		if err := r.transferLeader(ctx, state, member); err != nil {
-			logger.Error(err, "[Recreating] leader transfer failed", "member", member.Name)
+			logger.Error(err, "[Recreating] leader transfer failed")
 		}
 	}
 
@@ -567,7 +568,7 @@ func (r *EtcdClusterReconciler) reconcileRecreating(
 		deleteReason = "[Recreating] deleting pod"
 	}
 
-	logger.Info(deleteReason, append([]any{"member", member.Name, "pod", memberPod.Name}, extraFields...)...)
+	logger.Info(deleteReason, append([]any{LogKeyPod, memberPod.Name}, extraFields...)...)
 	if err := r.Delete(ctx, memberPod); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -606,8 +607,7 @@ func (r *EtcdClusterReconciler) transferLeader(ctx context.Context, state *recon
 	}
 
 	log.FromContext(ctx).Info("transferring leadership",
-		"member", member.Name,
-		"transferTargetID", fmt.Sprintf("%x", targetID),
+		"transferTargetID", etcdutils.MemberIDHex(targetID),
 		"transferTargetName", targetName,
 	)
 	return etcdutils.MoveLeader(etcdutils.ClientConfig{Endpoints: endpoints, TLS: state.tlsConfig}, targetID)
@@ -651,7 +651,7 @@ func (r *EtcdClusterReconciler) addLearner(ctx context.Context, state *reconcile
 	}
 
 	_, peerURL := peerEndpointForOrdinalIndex(state.cluster, state.dnsDomain, member.Spec.Ordinal)
-	log.FromContext(ctx).Info("Adding learner for EtcdMember", "EtcdMember", member.Name, "peerURL", peerURL)
+	log.FromContext(ctx).Info("Adding learner for EtcdMember", "peerURL", peerURL)
 	if _, err := etcdutils.AddMember(etcdutils.ClientConfig{Endpoints: endpoints, TLS: state.tlsConfig}, []string{peerURL}, true); err != nil {
 		return fmt.Errorf("failed to add learner for EtcdMember %q: %w", member.Name, err)
 	}
@@ -679,12 +679,12 @@ func (r *EtcdClusterReconciler) promoteLearnerForEtcdMember(
 	if len(endpoints) == 0 {
 		return ctrl.Result{}, fmt.Errorf("promoting learner for EtcdMember %q: no live client endpoints", member.Name)
 	}
-	log.FromContext(ctx).Info("Promoting learner for EtcdMember", "EtcdMember", member.Name)
+	log.FromContext(ctx).Info("Promoting learner for EtcdMember")
 	if err := etcdutils.PromoteLearner(
 		etcdutils.ClientConfig{Endpoints: endpoints, TLS: state.tlsConfig},
 		etcdNode.ID,
 	); err != nil {
-		log.FromContext(ctx).Error(err, fmt.Sprintf("failed to promote learner for EtcdMember %q", member.Name))
+		log.FromContext(ctx).Error(err, "failed to promote learner for EtcdMember")
 		return ctrl.Result{RequeueAfter: requeueDuration}, nil
 	}
 	return ctrl.Result{}, nil
@@ -745,11 +745,11 @@ func (r *EtcdClusterReconciler) refreshMemberStatus(ctx context.Context, s *reco
 		TLS:       s.tlsConfig,
 	})
 	if err != nil {
-		logger.Error(err, "failed to fetch health info of member", "EtcdMember", member.Name)
+		logger.Error(err, "failed to fetch health info of member", LogKeyEndpoint, endpoint)
 		return nil
 	}
 	if len(probes) == 0 {
-		logger.Error(fmt.Errorf("failed to fetch health info of member"), "EtcdMember", member.Name, "endpoint", endpoint)
+		logger.Info("failed to fetch health info of member", LogKeyEndpoint, endpoint)
 		return nil
 	}
 
@@ -764,13 +764,13 @@ func (r *EtcdClusterReconciler) refreshMemberStatus(ctx context.Context, s *reco
 		}
 		// The MemberID is needed to disarm leftovers.
 		// Same hex encoding as EtcdCluster.Status.Members[].ID.
-		status.MemberID = fmt.Sprintf("%x", ep.Status.Header.MemberId)
+		status.MemberID = etcdutils.MemberIDHex(ep.Status.Header.MemberId)
 		status.CurrentVersion = ep.Status.Version
 		status.IsLearner = ep.Status.IsLearner
 		status.IsLeader = ep.Status.Leader == ep.Status.Header.MemberId
 	})
 	if err != nil && !apierrors.IsNotFound(err) {
-		logger.Error(err, "failed to update EtcdMember status", "EtcdMember", member.Name)
+		logger.Error(err, "failed to update EtcdMember status")
 	}
 	// NotFound is a tolerable race (e.g. finalizer cleared elsewhere); don't log it.
 	return err
