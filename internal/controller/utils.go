@@ -49,24 +49,15 @@ func pvcNameForMember(podName string) string {
 	return fmt.Sprintf("%s-%s", volumeName, podName)
 }
 
-// etcdClusterLabels returns the label set applied to every member pod and used
-// by the headless Service selector.
-func etcdClusterLabels(ec *ecv1alpha1.EtcdCluster) map[string]string {
-	return map[string]string{
-		"app":        ec.Name,
-		"controller": ec.Name,
-	}
-}
-
-// clusterNameLabel marks cluster-owned objects with their EtcdCluster's name,
+// ClusterNameLabel marks cluster-owned objects with their EtcdCluster's name,
 // letting owned objects be selected by label.
-const clusterNameLabel = "operator.etcd.io/cluster"
+const ClusterNameLabel = "operator.etcd.io/cluster"
 
 // clusterNameLabels returns the label set that marks objects (EtcdMembers,
-// PVCs) with the name of the cluster they belong to, letting them be
-// selected by label.
+// member Pods, PVCs, the headless Service, Secrets created by AutoProvider)
+// with the name of the cluster they belong to, letting them be selected by label.
 func clusterNameLabels(clusterName string) map[string]string {
-	return map[string]string{clusterNameLabel: clusterName}
+	return map[string]string{ClusterNameLabel: clusterName}
 }
 
 // createPVCForMember creates a PVC for the given pod if one does not already
@@ -212,11 +203,11 @@ func createHeadlessServiceIfNotExist(ctx context.Context, logger logr.Logger, c 
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      ec.Name,
 					Namespace: ec.Namespace,
-					Labels:    etcdClusterLabels(ec),
+					Labels:    clusterNameLabels(ec.Name),
 				},
 				Spec: corev1.ServiceSpec{
 					ClusterIP: "None",
-					Selector:  etcdClusterLabels(ec),
+					Selector:  clusterNameLabels(ec.Name),
 					// PublishNotReadyAddresses keeps each member's Pod IP in the
 					// headless Service's DNS A record set even while the Pod is
 					// NotReady (e.g. a newly created member whose etcd process is

@@ -69,7 +69,7 @@ func listOwnedPods(ctx context.Context, c client.Client, ec *ecv1alpha1.EtcdClus
 	podList := &corev1.PodList{}
 	if err := c.List(ctx, podList,
 		client.InNamespace(ec.Namespace),
-		client.MatchingLabels(etcdClusterLabels(ec)),
+		client.MatchingLabels(clusterNameLabels(ec.Name)),
 	); err != nil {
 		return nil, fmt.Errorf("failed to list pods for cluster %s: %w", ec.Name, err)
 	}
@@ -331,7 +331,7 @@ func buildMemberPod(
 	if ec.Spec.PodTemplate != nil && ec.Spec.PodTemplate.Metadata != nil {
 		maps.Copy(labels, ec.Spec.PodTemplate.Metadata.Labels)
 	}
-	maps.Copy(labels, etcdClusterLabels(ec))
+	maps.Copy(labels, clusterNameLabels(ec.Name))
 
 	// Apply annotations from EtcdCluster and add additional annnotations required by etcd operator
 	annotations := make(map[string]string)

@@ -259,8 +259,8 @@ func TestClusterDeletionCleansUpResources(t *testing.T) {
 				t.Fatalf("Failed to delete EtcdCluster %s: %v", clusterName, err)
 			}
 
-			// EtcdMembers/PVCs carry operator.etcd.io/cluster; Pods and the
-			// headless Service carry the app label.
+			// EtcdMembers, PVCs, member Pods and the headless Service all carry
+			// the operator.etcd.io/cluster label.
 			err := wait.For(func(ctx context.Context) (bool, error) {
 				if err := res.Get(ctx, clusterName, namespace, &ecv1alpha1.EtcdCluster{}); err == nil {
 					return false, nil
@@ -273,7 +273,7 @@ func TestClusterDeletionCleansUpResources(t *testing.T) {
 					return false, err
 				}
 				for _, m := range members.Items {
-					if m.Labels["operator.etcd.io/cluster"] == clusterName {
+					if m.Labels[controller.ClusterNameLabel] == clusterName {
 						return false, nil
 					}
 				}
@@ -283,7 +283,7 @@ func TestClusterDeletionCleansUpResources(t *testing.T) {
 					return false, err
 				}
 				for _, p := range pods.Items {
-					if p.Labels["app"] == clusterName {
+					if p.Labels[controller.ClusterNameLabel] == clusterName {
 						return false, nil
 					}
 				}
@@ -293,7 +293,7 @@ func TestClusterDeletionCleansUpResources(t *testing.T) {
 					return false, err
 				}
 				for _, p := range pvcs.Items {
-					if p.Labels["operator.etcd.io/cluster"] == clusterName {
+					if p.Labels[controller.ClusterNameLabel] == clusterName {
 						return false, nil
 					}
 				}
@@ -713,7 +713,7 @@ func TestPodRecovery(t *testing.T) {
 				ctx,
 				&pods,
 				resources.WithLabelSelector(
-					fmt.Sprintf("app=%s", etcdClusterName),
+					controller.ClusterNameLabel+"="+etcdClusterName,
 				),
 			); err != nil {
 				t.Fatalf("Failed to get etcd PodList: %v", err)
@@ -956,7 +956,7 @@ func TestClusterHash(t *testing.T) {
 			if err := c.Client().Resources().List(
 				ctx,
 				&pods,
-				resources.WithLabelSelector(fmt.Sprintf("app=%s", etcdClusterName)),
+				resources.WithLabelSelector(controller.ClusterNameLabel+"="+etcdClusterName),
 			); err != nil {
 				t.Fatalf("unable to retrieve the member pods with labels %s and annotation %s", "fix", "me")
 			}

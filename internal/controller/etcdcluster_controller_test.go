@@ -71,10 +71,7 @@ func TestFetchAndValidateState(t *testing.T) {
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      clusterName + "-0",
 				Namespace: namespace,
-				Labels: map[string]string{
-					"app":        clusterName,
-					"controller": clusterName,
-				},
+				Labels:    clusterNameLabels(clusterName),
 				OwnerReferences: []metav1.OwnerReference{{
 					APIVersion: ecv1alpha1.GroupVersion.String(),
 					Kind:       "EtcdMember",
@@ -499,7 +496,7 @@ func TestScaleCluster(t *testing.T) {
 		assert.Contains(t, member.Finalizers, memberCleanupFinalizer)
 		require.Len(t, member.OwnerReferences, 1)
 		assert.Equal(t, ec.Name, member.OwnerReferences[0].Name)
-		assert.Equal(t, ec.Name, member.Labels[clusterNameLabel])
+		assert.Equal(t, ec.Name, member.Labels[ClusterNameLabel])
 
 		members := &ecv1alpha1.EtcdMemberList{}
 		require.NoError(t, fakeClient.List(ctx, members, client.InNamespace(ec.Namespace)))

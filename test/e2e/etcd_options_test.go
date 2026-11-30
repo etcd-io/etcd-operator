@@ -18,7 +18,6 @@ package e2e
 
 import (
 	"context"
-	"fmt"
 	"reflect"
 	"slices"
 	"testing"
@@ -34,6 +33,7 @@ import (
 	"sigs.k8s.io/e2e-framework/pkg/features"
 
 	ecv1alpha1 "go.etcd.io/etcd-operator/api/v1alpha1"
+	"go.etcd.io/etcd-operator/internal/controller"
 	"go.etcd.io/etcd-operator/test/utils"
 )
 
@@ -114,7 +114,7 @@ func TestEtcdOptions(t *testing.T) {
 			if err := client.Resources().List(
 				ctx,
 				&pods,
-				resources.WithLabelSelector(fmt.Sprintf("app=%s", etcdClusterName))); err != nil {
+				resources.WithLabelSelector(controller.ClusterNameLabel+"="+etcdClusterName)); err != nil {
 				t.Fatal(err)
 			}
 			for _, p := range pods.Items {
@@ -183,7 +183,7 @@ func TestConfigUpdate(t *testing.T) {
 
 			var pods corev1.PodList
 			if err := client.Resources(namespace).List(ctx, &pods,
-				resources.WithLabelSelector("app="+etcdClusterName)); err != nil {
+				resources.WithLabelSelector(controller.ClusterNameLabel+"="+etcdClusterName)); err != nil {
 				t.Fatalf("failed to list pods after config update: %v", err)
 			}
 			leaderIndex := slices.IndexFunc(pods.Items, func(p corev1.Pod) bool { return p.Name == leaderName })

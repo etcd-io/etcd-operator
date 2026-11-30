@@ -42,7 +42,7 @@ func TestListOwnedPods(t *testing.T) {
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      name,
 				Namespace: "default",
-				Labels:    etcdClusterLabels(ec),
+				Labels:    clusterNameLabels(ec.Name),
 			},
 		}
 	}
@@ -516,11 +516,10 @@ func TestCreateMemberPodWithLabels(t *testing.T) {
 				},
 			},
 			expectedLabels: map[string]string{
-				"app":         "test-etcd",
-				"controller":  "test-etcd",
-				"environment": "production",
-				"version":     "v1.0.0",
-				"team":        "platform",
+				ClusterNameLabel: "test-etcd",
+				"environment":    "production",
+				"version":        "v1.0.0",
+				"team":           "platform",
 			},
 		},
 		{
@@ -528,8 +527,7 @@ func TestCreateMemberPodWithLabels(t *testing.T) {
 			clusterName: "test-etcd-no-podtemplate",
 			podTemplate: nil,
 			expectedLabels: map[string]string{
-				"app":        "test-etcd-no-podtemplate",
-				"controller": "test-etcd-no-podtemplate",
+				ClusterNameLabel: "test-etcd-no-podtemplate",
 			},
 		},
 		{
@@ -539,8 +537,7 @@ func TestCreateMemberPodWithLabels(t *testing.T) {
 				Metadata: &ecv1alpha1.PodMetadata{Labels: map[string]string{}},
 			},
 			expectedLabels: map[string]string{
-				"app":        "test-etcd-empty-labels",
-				"controller": "test-etcd-empty-labels",
+				ClusterNameLabel: "test-etcd-empty-labels",
 			},
 		},
 		{
@@ -549,16 +546,14 @@ func TestCreateMemberPodWithLabels(t *testing.T) {
 			podTemplate: &ecv1alpha1.PodTemplate{
 				Metadata: &ecv1alpha1.PodMetadata{
 					Labels: map[string]string{
-						"app":         "custom-app",
-						"controller":  "custom-controller",
-						"environment": "staging",
+						ClusterNameLabel: "custom-cluster",
+						"environment":    "staging",
 					},
 				},
 			},
 			expectedLabels: map[string]string{
-				"app":         "test-etcd-override",
-				"controller":  "test-etcd-override",
-				"environment": "staging",
+				ClusterNameLabel: "test-etcd-override",
+				"environment":    "staging",
 			},
 		},
 	}
