@@ -107,7 +107,7 @@ func TestListOwnedMembers(t *testing.T) {
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      etcdMemberName(labelCluster, ordinal),
 				Namespace: cluster.Namespace,
-				Labels:    map[string]string{clusterNameLabel: labelCluster},
+				Labels:    map[string]string{ClusterNameLabel: labelCluster},
 				OwnerReferences: []metav1.OwnerReference{{
 					APIVersion: ecv1alpha1.GroupVersion.String(),
 					Kind:       "EtcdCluster",

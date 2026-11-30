@@ -70,10 +70,11 @@ func TestCreateHeadlessServiceIfNotExist(t *testing.T) {
 		err = fakeClient.Get(ctx, client.ObjectKey{Name: "test-etcd", Namespace: "default"}, service)
 		assert.NoError(t, err)
 		assert.Equal(t, "None", service.Spec.ClusterIP)
-		assert.Equal(t, map[string]string{
-			"app":        "test-etcd",
-			"controller": "test-etcd",
-		}, service.Spec.Selector)
+		// The whole label scheme is single-key: the headless Service's own
+		// labels and its Selector both use operator.etcd.io/cluster, the same
+		// label the operator puts on member Pods, EtcdMembers and PVCs.
+		assert.Equal(t, clusterNameLabels("test-etcd"), service.Spec.Selector)
+		assert.Equal(t, clusterNameLabels("test-etcd"), service.Labels)
 		// PublishNotReadyAddresses must be true so that during a cluster scale-out
 		// (e.g. 1->3 nodes), CoreDNS returns the NotReady new member's Pod IP in
 		// the headless Service's A record set. etcd v3.6's peer-port checkCertSAN
@@ -133,7 +134,7 @@ func TestCreatePVCForMember(t *testing.T) {
 		assert.Equal(t, member.Name, pvc.OwnerReferences[0].Name)
 		assert.Equal(t, "EtcdMember", pvc.OwnerReferences[0].Kind)
 		assert.True(t, *pvc.OwnerReferences[0].Controller)
-		assert.Equal(t, ec.Name, pvc.Labels[clusterNameLabel])
+		assert.Equal(t, ec.Name, pvc.Labels[ClusterNameLabel])
 		assert.Equal(t, resource.MustParse("2Gi"), *pvc.Spec.Resources.Requests.Storage())
 	})
 

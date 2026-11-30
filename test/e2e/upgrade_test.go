@@ -15,6 +15,7 @@ import (
 	"sigs.k8s.io/e2e-framework/pkg/features"
 
 	ecv1alpha1 "go.etcd.io/etcd-operator/api/v1alpha1"
+	"go.etcd.io/etcd-operator/internal/controller"
 )
 
 // TestEtcdClusterUpgrade drives a full etcd version upgrade for a 3-member
@@ -102,7 +103,7 @@ func TestEtcdClusterUpgrade(t *testing.T) {
 					if err := wait.For(func(ctx context.Context) (bool, error) {
 						var members ecv1alpha1.EtcdMemberList
 						if err := res.List(ctx, &members,
-							resources.WithLabelSelector("operator.etcd.io/cluster="+clusterName)); err != nil {
+							resources.WithLabelSelector(controller.ClusterNameLabel+"="+clusterName)); err != nil {
 							return false, err
 						}
 						if len(members.Items) != clusterSize {

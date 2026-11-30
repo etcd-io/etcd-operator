@@ -141,7 +141,7 @@ func waitForAllPodHashAligned(t *testing.T, c *envconf.Config, ec *ecv1alpha1.Et
 	return wait.For(func(ctx context.Context) (bool, error) {
 		var pods corev1.PodList
 		if err := c.Client().Resources(ec.Namespace).List(ctx, &pods,
-			resources.WithLabelSelector("app="+ec.Name)); err != nil {
+			resources.WithLabelSelector(controller.ClusterNameLabel+"="+ec.Name)); err != nil {
 			t.Logf("failed to list Pods for %s: %v", ec.Name, err)
 			return false, nil
 		}
@@ -231,7 +231,8 @@ func waitForAllEtcdMemberReady(t *testing.T, c *envconf.Config, ec *ecv1alpha1.E
 			}
 		}
 
-		if err := c.Client().Resources().List(ctx, &pods, resources.WithLabelSelector("app="+ec.Name)); err != nil {
+		if err := c.Client().Resources().List(ctx, &pods,
+			resources.WithLabelSelector(controller.ClusterNameLabel+"="+ec.Name)); err != nil {
 			t.Logf("failed to list Pods for %s: %v", ec.Name, err)
 			for i := range pods.Items {
 				dumpPodLogs(ctx, t, c, &pods.Items[i], 500)
