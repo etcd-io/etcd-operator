@@ -31,12 +31,15 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	ctrlcontroller "sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	ecv1alpha1 "go.etcd.io/etcd-operator/api/v1alpha1"
 	"go.etcd.io/etcd-operator/internal/etcdutils"
@@ -896,6 +899,19 @@ func (r *EtcdClusterReconciler) updateConditions(s *reconcileState) {
 	meta.SetStatusCondition(&s.cluster.Status.Conditions, degradedCondition)
 }
 
+// pvcClusterRequests maps a PVC watch event to a reconcile request for the
+// EtcdCluster named by the operator.etcd.io/cluster label. Only operator-created
+// PVCs trigger a reconciliation.
+func pvcClusterRequests(_ context.Context, pvc client.Object) []reconcile.Request {
+	clusterName, ok := pvc.GetLabels()[ClusterNameLabel]
+	if !ok || clusterName == "" {
+		return nil
+	}
+	return []reconcile.Request{
+		{NamespacedName: types.NamespacedName{Namespace: pvc.GetNamespace(), Name: clusterName}},
+	}
+}
+
 // isCertManagerCRDPresent checks if cert-manager CRDs are installed in the cluster.
 func isCertManagerCRDPresent(mgr ctrl.Manager) bool {
 	gvk := certv1.SchemeGroupVersion.WithKind("Certificate")
@@ -914,7 +930,8 @@ func (r *EtcdClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	builder := ctrl.NewControllerManagedBy(mgr).
 		For(&ecv1alpha1.EtcdCluster{}).
 		Owns(&ecv1alpha1.EtcdMember{}).
-		Owns(&corev1.Service{})
+		Owns(&corev1.Service{}).
+		Watches(&corev1.PersistentVolumeClaim{}, handler.EnqueueRequestsFromMapFunc(pvcClusterRequests))
 
 	opts := ctrlcontroller.Options{ReconciliationTimeout: defaultReconciliationTimeout}
 	if r.MaxConcurrentReconciles > 0 {
