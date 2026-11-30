@@ -12,9 +12,11 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	ecv1alpha1 "go.etcd.io/etcd-operator/api/v1alpha1"
 	"go.etcd.io/etcd-operator/pkg/certificate"
@@ -93,6 +95,53 @@ func TestCreateHeadlessServiceIfNotExist(t *testing.T) {
 		err := createHeadlessServiceIfNotExist(ctx, logger, fakeClient, ec, scheme)
 		assert.NoError(t, err)
 	})
+}
+
+// ---------------------------------------------------------------------------
+// pvcClusterRequests — map operator-created PVC events to their cluster
+// ---------------------------------------------------------------------------
+
+func TestPvcClusterRequests(t *testing.T) {
+	tests := []struct {
+		name string
+		pvc  corev1.PersistentVolumeClaim
+		want []reconcile.Request
+	}{
+		{
+			name: "operator-created PVC maps to its cluster",
+			pvc: corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{
+				Name:      "etcd-data-test-etcd-0",
+				Namespace: "default",
+				Labels:    map[string]string{ClusterNameLabel: "test-etcd"},
+			}},
+			want: []reconcile.Request{
+				{NamespacedName: types.NamespacedName{Namespace: "default", Name: "test-etcd"}},
+			},
+		},
+		{
+			name: "PVC without labels maps to nothing",
+			pvc: corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{
+				Name:      "foreign-pvc",
+				Namespace: "default",
+			}},
+			want: nil,
+		},
+		{
+			name: "PVC with unrelated labels maps to nothing",
+			pvc: corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{
+				Name:      "foreign-pvc",
+				Namespace: "default",
+				Labels:    map[string]string{"app": "something-else"},
+			}},
+			want: nil,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := pvcClusterRequests(t.Context(), &tt.pvc)
+			assert.Equal(t, tt.want, got)
+		})
+	}
 }
 
 // ---------------------------------------------------------------------------
