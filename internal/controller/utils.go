@@ -6,9 +6,12 @@ import (
 	"crypto/x509"
 	"fmt"
 	"log"
+	"math"
 	"net"
 	"net/url"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -280,13 +283,44 @@ func getPeerCertName(etcdClusterName string) string {
 	return fmt.Sprintf("%s-%s-tls", etcdClusterName, "peer")
 }
 
+// validityDurationDayPrefix matches a leading integer day segment, e.g. "365d" or the "100d" in "100d12h".
+var validityDurationDayPrefix = regexp.MustCompile(`^(\d+)d`)
+
+const (
+	minValidityDuration = time.Hour
+	maxValidityDays     = math.MaxInt64 / int64(24*time.Hour)
+)
+
+// parseValidityDuration expands a leading day segment (e.g. "365d", "100d12h") to
+// hours, since time.ParseDuration does not support the "d" unit.
 func parseValidityDuration(customizedDuration string, defaultDuration time.Duration) (time.Duration, error) {
 	if customizedDuration == "" {
 		return defaultDuration, nil
 	}
-	duration, err := time.ParseDuration(customizedDuration)
-	if err != nil {
-		return 0, fmt.Errorf("failed to parse ValidityDuration: %w", err)
+	var days time.Duration
+	rest := customizedDuration
+	if m := validityDurationDayPrefix.FindStringSubmatch(customizedDuration); m != nil {
+		n, err := strconv.ParseInt(m[1], 10, 64)
+		if err != nil || n > maxValidityDays {
+			return 0, fmt.Errorf("failed to parse ValidityDuration %q: day count out of range", customizedDuration)
+		}
+		days = time.Duration(n) * 24 * time.Hour
+		rest = customizedDuration[len(m[0]):]
+	}
+	var duration time.Duration
+	if rest != "" {
+		d, err := time.ParseDuration(rest)
+		if err != nil {
+			return 0, fmt.Errorf("failed to parse ValidityDuration: %w", err)
+		}
+		if d < 0 || d > math.MaxInt64-days {
+			return 0, fmt.Errorf("failed to parse ValidityDuration %q: out of range", customizedDuration)
+		}
+		duration = d
+	}
+	duration += days
+	if duration < minValidityDuration {
+		return 0, fmt.Errorf("failed to parse ValidityDuration %q: must be at least %s", customizedDuration, minValidityDuration)
 	}
 	return duration, nil
 }
