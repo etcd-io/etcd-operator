@@ -1,0 +1,86 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: etcdhealthmonitors.operator.etcd.io
+spec:
+  group: operator.etcd.io
+  names:
+    kind: EtcdHealthMonitor
+    listKind: EtcdHealthMonitorList
+    plural: etcdhealthmonitors
+    singular: etcdhealthmonitor
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: EtcdHealthMonitor is the Schema for the etcdhealthmonitors API.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: EtcdHealthMonitorSpec defines the desired state of EtcdHealthMonitor.
+            properties:
+              clusterName:
+                description: ClusterName is the owning EtcdCluster's name (same namespace).
+                minLength: 1
+                type: string
+                x-kubernetes-validations:
+                - message: clusterName is immutable
+                  rule: self == oldSelf
+              monitorInterval:
+                description: MonitorInterval controls how often the health monitor
+                  runs.
+                format: duration
+                type: string
+                x-kubernetes-validations:
+                - message: monitorInterval must be positive
+                  rule: self > duration('1s')
+            required:
+            - clusterName
+            - monitorInterval
+            type: object
+          status:
+            description: EtcdHealthMonitorStatus defines the observed health state
+              of an EtcdCluster.
+            properties:
+              healthy:
+                description: Healthy is true when the cluster is healthy.
+                type: boolean
+              lastTransitionTime:
+                description: LastTransitionTime is when Healthy last changed.
+                format: date-time
+                type: string
+              message:
+                description: Message has human-readable detail.
+                type: string
+              reason:
+                description: Reason is a short machine-readable cause when not healthy
+                  (e.g. NoSpaceAlarm).
+                type: string
+            required:
+            - healthy
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

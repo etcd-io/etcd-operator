@@ -75,6 +75,12 @@ type EtcdClusterSpec struct {
 	// should turn it back off once the cluster is healthy again.
 	// +optional
 	AllowVersionUpgradeOnRepair bool `json:"allowVersionUpgradeOnRepair,omitempty"`
+	// MonitorInterval controls how often the health monitor runs.
+	// +kubebuilder:validation:Format=duration
+	// +kubebuilder:default="30s"
+	// +kubebuilder:validation:XValidation:rule="self > duration('1s')",message="monitorInterval must be positive"
+	// +optional
+	MonitorInterval *metav1.Duration `json:"monitorInterval,omitempty"`
 }
 
 type PodTemplate struct {

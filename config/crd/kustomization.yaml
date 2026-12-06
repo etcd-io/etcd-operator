@@ -4,6 +4,7 @@
 resources:
 - bases/operator.etcd.io_etcdclusters.yaml
 - bases/operator.etcd.io_etcdmembers.yaml
+- bases/operator.etcd.io_etcdhealthmonitors.yaml
 # +kubebuilder:scaffold:crdkustomizeresource
 
 patches:
