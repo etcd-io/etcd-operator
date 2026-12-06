@@ -11,6 +11,8 @@ Package v1alpha1 contains API Schema definitions for the operator v1alpha1 API g
 ### Resource Types
 - [EtcdCluster](#etcdcluster)
 - [EtcdClusterList](#etcdclusterlist)
+- [EtcdHealthMonitor](#etcdhealthmonitor)
+- [EtcdHealthMonitorList](#etcdhealthmonitorlist)
 - [EtcdMember](#etcdmember)
 - [EtcdMemberList](#etcdmemberlist)
 
@@ -119,6 +121,61 @@ _Appears in:_
 
 
 
+#### EtcdHealthMonitor
+
+
+
+EtcdHealthMonitor is the Schema for the etcdhealthmonitors API.
+
+
+
+_Appears in:_
+- [EtcdHealthMonitorList](#etcdhealthmonitorlist)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `apiVersion` _string_ | `operator.etcd.io/v1alpha1` | | |
+| `kind` _string_ | `EtcdHealthMonitor` | | |
+| `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
+| `spec` _[EtcdHealthMonitorSpec](#etcdhealthmonitorspec)_ |  |  |  |
+
+
+#### EtcdHealthMonitorList
+
+
+
+EtcdHealthMonitorList contains a list of EtcdHealthMonitor.
+
+
+
+
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `apiVersion` _string_ | `operator.etcd.io/v1alpha1` | | |
+| `kind` _string_ | `EtcdHealthMonitorList` | | |
+| `metadata` _[ListMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#listmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
+| `items` _[EtcdHealthMonitor](#etcdhealthmonitor) array_ |  |  |  |
+
+
+#### EtcdHealthMonitorSpec
+
+
+
+EtcdHealthMonitorSpec defines the desired state of EtcdHealthMonitor.
+
+
+
+_Appears in:_
+- [EtcdHealthMonitor](#etcdhealthmonitor)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `clusterName` _string_ | ClusterName is the owning EtcdCluster's name (same namespace). |  | MinLength: 1 <br /> |
+
+
+
+
 #### EtcdMember
 
 
@@ -195,6 +252,23 @@ _Appears in:_
 | `version` _string_ | Version is the etcd version this member's Pod should run. Normally<br />equal to EtcdCluster.Spec.Version, but during a rolling upgrade<br />EtcdClusterReconciler bumps this one member at a time, so members can<br />transiently run different versions than the cluster's target. |  |  |
 
 
+
+
+#### MemberPodStatus
+
+
+
+MemberPodStatus describes a discovered etcd member Pod in the same namespace.
+
+
+
+_Appears in:_
+- [EtcdHealthMonitorStatus](#etcdhealthmonitorstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _string_ | Name is the Pod's name in the same namespace. |  |  |
+| `ready` _boolean_ | Ready reports whether the Pod is not terminating and has condition<br />Ready=True. |  |  |
 
 
 #### MemberStatus
