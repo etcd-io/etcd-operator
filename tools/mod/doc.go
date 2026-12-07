@@ -1,4 +1,4 @@
-// Copyright 2024 The etcd Authors
+// Copyright The etcd-operator Authors
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -11,6 +11,9 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+
+// Derived from etcd's tools/mod/doc.go.
+// Copyright 2024 The etcd Authors
 
 // As this directory implements the pattern for tracking tool dependencies as documented here:
 // https://go.dev/wiki/Modules#how-can-i-track-tool-dependencies-for-a-module, it doesn't
