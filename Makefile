@@ -1,3 +1,17 @@
+# Copyright The etcd-operator Authors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 # Image URL to use all building/pushing image targets
 IMG ?= controller:latest
 # ENVTEST_K8S_VERSION refers to the version of kubebuilder assets to be downloaded by envtest binary.
@@ -119,8 +133,12 @@ verify-mod-tidy:  ## Ensure that running go mod tidy has a clean exit.
 	@out=$$(cd tools/mod && go mod tidy --diff); \
 	test -z "$$out" || (echo "tools/mod/go.mod is not tidy. Please run 'cd tools/mod && go mod tidy'"; echo "$$out"; exit 1)
 
+.PHONY: verify-boilerplate
+verify-boilerplate: ## Verify source license headers.
+	./hack/verify-boilerplate.sh
+
 .PHONY: verify
-verify: verify-mod-tidy lint ## Run static checks against the code.
+verify: verify-boilerplate verify-mod-tidy lint ## Run static checks against the code.
 
 ##@ Build
 
