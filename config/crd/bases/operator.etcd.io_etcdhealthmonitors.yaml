@@ -1,0 +1,83 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: etcdhealthmonitors.operator.etcd.io
+spec:
+  group: operator.etcd.io
+  names:
+    kind: EtcdHealthMonitor
+    listKind: EtcdHealthMonitorList
+    plural: etcdhealthmonitors
+    singular: etcdhealthmonitor
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: EtcdHealthMonitor is the Schema for the etcdhealthmonitors API.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: EtcdHealthMonitorSpec defines the desired state of EtcdHealthMonitor.
+            properties:
+              clusterName:
+                description: ClusterName is the owning EtcdCluster's name (same namespace).
+                type: string
+                x-kubernetes-validations:
+                - message: clusterName is immutable
+                  rule: self == oldSelf
+            required:
+            - clusterName
+            type: object
+          status:
+            description: EtcdHealthMonitorStatus defines the observed health state
+              of an EtcdCluster.
+            properties:
+              pods:
+                description: Pods reports the etcd member Pods found for the cluster,
+                  ordered by name.
+                items:
+                  description: MemberPodStatus describes a discovered etcd member
+                    Pod in the same namespace.
+                  properties:
+                    name:
+                      description: Name is the Pod's name in the same namespace.
+                      type: string
+                    ready:
+                      description: |-
+                        Ready reports whether the Pod is not terminating and has condition
+                        Ready=True.
+                      type: boolean
+                  required:
+                  - name
+                  - ready
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
