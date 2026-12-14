@@ -1,0 +1,16 @@
+.aci
+  h_c0d7905c95f933 1-47
+Dockerfile.ant
+  h_c0d7905c95f933 1-36
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5e8c57b0a467331bf6ee0193dbeb21aaf6021794",
+  "prompts": {},
+  "humans": {
+    "h_c0d7905c95f933": {
+      "author": "shenmu.wy <shenmu.wy@antfin.com>"
+    }
+  }
+}
