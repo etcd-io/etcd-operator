@@ -487,9 +487,26 @@ func (r *EtcdClusterReconciler) dispatch(ctx context.Context, s *reconcileState)
 			return r.reconcileEtcdMember(ctx, s, &s.members[i])
 		}
 	}
-	// TODO: §4.9 item 6 — picking a newly-unhealthy Ready member to
-	// start Recreating needs the live-health-to-EtcdMember mapping M3/M6
-	// add; not wired up yet, so this half of the step never fires either.
+	// A Ready member whose Pod has gone missing — deleted by a human,
+	// evicted, or lost with its node (#560) — or whose Pod is there while
+	// its etcd endpoint reports unhealthy, is rebuilt through Recreating.
+	// §4.6's table writes Provisioning for the missing-Pod row, but
+	// Recreating is the phase that owns the RecreateCount ladder, so a Pod
+	// that never comes back healthy escalates to Replacing instead of being
+	// retried forever.
+	if unhealthy := pickUnhealthyReadyMember(s); unhealthy != nil {
+		if clusterHealthy(s) {
+			log.FromContext(ctx).Info("Ready EtcdMember needs its Pod rebuilt; recreating it", LogKeyMember, unhealthy.Name)
+			if err := r.markMemberRecreating(ctx, unhealthy); err != nil {
+				return ctrl.Result{}, err
+			}
+			return r.reconcileEtcdMember(ctx, s, unhealthy)
+		}
+		// It can't be repaired without quorum; skip it so step 7 can still
+		// start a recovery.
+		log.FromContext(ctx).Error(errClusterUnhealthy, "Skipping repair of a Ready EtcdMember until the cluster is healthy",
+			LogKeyMember, unhealthy.Name)
+	}
 
 	// 7. Decide whether to *start* lost-quorum recovery (§4.8/§4.9 item 7):
 	// only once steps 3-6 above find nothing to do, the cluster is still
@@ -899,16 +916,17 @@ func (r *EtcdClusterReconciler) updateConditions(s *reconcileState) {
 	meta.SetStatusCondition(&s.cluster.Status.Conditions, degradedCondition)
 }
 
-// pvcClusterRequests maps a PVC watch event to a reconcile request for the
-// EtcdCluster named by the operator.etcd.io/cluster label. Only operator-created
-// PVCs trigger a reconciliation.
-func pvcClusterRequests(_ context.Context, pvc client.Object) []reconcile.Request {
-	clusterName, ok := pvc.GetLabels()[ClusterNameLabel]
+// objClusterRequests maps a watch event on an operator-created object to a
+// reconcile request for the EtcdCluster named by its operator.etcd.io/cluster
+// label. Only operator-created objects carry it, so only they trigger a
+// reconciliation.
+func objClusterRequests(_ context.Context, obj client.Object) []reconcile.Request {
+	clusterName, ok := obj.GetLabels()[ClusterNameLabel]
 	if !ok || clusterName == "" {
 		return nil
 	}
 	return []reconcile.Request{
-		{NamespacedName: types.NamespacedName{Namespace: pvc.GetNamespace(), Name: clusterName}},
+		{NamespacedName: types.NamespacedName{Namespace: obj.GetNamespace(), Name: clusterName}},
 	}
 }
 
@@ -931,7 +949,10 @@ func (r *EtcdClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		For(&ecv1alpha1.EtcdCluster{}).
 		Owns(&ecv1alpha1.EtcdMember{}).
 		Owns(&corev1.Service{}).
-		Watches(&corev1.PersistentVolumeClaim{}, handler.EnqueueRequestsFromMapFunc(pvcClusterRequests))
+		// A member Pod is owned by its EtcdMember, not the EtcdCluster, so
+		// only the cluster label ties its events back here (#560).
+		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(objClusterRequests)).
+		Watches(&corev1.PersistentVolumeClaim{}, handler.EnqueueRequestsFromMapFunc(objClusterRequests))
 
 	opts := ctrlcontroller.Options{ReconciliationTimeout: defaultReconciliationTimeout}
 	if r.MaxConcurrentReconciles > 0 {

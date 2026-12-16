@@ -28,6 +28,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -742,6 +743,141 @@ func TestDispatch(t *testing.T) {
 		assert.Equal(t, ctrl.Result{}, res)
 	})
 
+	t.Run("Ready member whose Pod was deleted gets it recreated", func(t *testing.T) {
+		ctx := t.Context()
+		ec := baseCluster()
+		members := createReadyMembers(ec, 3)
+
+		objs := make([]client.Object, 0, 1+len(members))
+		objs = append(objs, ec)
+		for i := range members {
+			objs = append(objs, &members[i])
+		}
+		fakeClient := fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithStatusSubresource(&ecv1alpha1.EtcdMember{}).
+			WithObjects(objs...).
+			Build()
+		r := &EtcdClusterReconciler{Client: fakeClient, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
+		// etcd-1's Pod is gone; the other two keep theirs, so the cluster
+		// still has quorum.
+		state := &reconcileState{
+			cluster: ec,
+			members: members,
+			pods: []*corev1.Pod{
+				makeConfigDriftPod(ec, 0, EtcdClusterHash(ec, "")),
+				makeConfigDriftPod(ec, 2, EtcdClusterHash(ec, "")),
+			},
+			health: &etcdutils.ClusterHealth{Healthy: true},
+		}
+
+		res, err := r.dispatch(ctx, state)
+		require.NoError(t, err)
+		assert.Equal(t, ctrl.Result{RequeueAfter: requeueDuration}, res)
+
+		got := &ecv1alpha1.EtcdMember{}
+		require.NoError(t, fakeClient.Get(ctx, client.ObjectKey{Name: "etcd-1", Namespace: ec.Namespace}, got))
+		assert.Equal(t, ecv1alpha1.EtcdMemberRecreating, got.Status.Phase)
+
+		pod := &corev1.Pod{}
+		require.NoError(t, fakeClient.Get(ctx, client.ObjectKey{Name: "etcd-1", Namespace: ec.Namespace}, pod),
+			"the missing Pod must be recreated in the same loop")
+		assert.Equal(t, string(etcdClusterStateExisting), envVarsToMap(pod)["ETCD_INITIAL_CLUSTER_STATE"],
+			"a member rejoining an existing cluster must not bootstrap a new one")
+	})
+
+	t.Run("Ready member whose Pod was deleted waits while the cluster is unhealthy", func(t *testing.T) {
+		ctx := t.Context()
+		ec := baseCluster()
+		members := createReadyMembers(ec, 3)
+
+		objs := make([]client.Object, 0, 1+len(members))
+		objs = append(objs, ec)
+		for i := range members {
+			objs = append(objs, &members[i])
+		}
+		fakeClient := fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithStatusSubresource(&ecv1alpha1.EtcdCluster{}, &ecv1alpha1.EtcdMember{}).
+			WithObjects(objs...).
+			Build()
+		r := &EtcdClusterReconciler{Client: fakeClient, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
+		state := &reconcileState{
+			cluster: ec,
+			members: members,
+			pods:    []*corev1.Pod{makeConfigDriftPod(ec, 0, EtcdClusterHash(ec, ""))},
+			health:  &etcdutils.ClusterHealth{Healthy: false},
+		}
+
+		res, err := r.dispatch(ctx, state)
+		require.NoError(t, err)
+		assert.Equal(t, ctrl.Result{RequeueAfter: requeueDuration}, res)
+
+		// A lost-quorum cluster is a human's call (§4.8): the member stays
+		// Ready, no Pod is created, and the loop reached step 7 instead.
+		got := &ecv1alpha1.EtcdMember{}
+		require.NoError(t, fakeClient.Get(ctx, client.ObjectKey{Name: "etcd-1", Namespace: ec.Namespace}, got))
+		assert.Equal(t, ecv1alpha1.EtcdMemberReady, got.Status.Phase)
+		pods := &corev1.PodList{}
+		require.NoError(t, fakeClient.List(ctx, pods, client.InNamespace(ec.Namespace)))
+		assert.Empty(t, pods.Items)
+		assert.Contains(t, nextEvent(r), reasonClusterUnhealthy)
+	})
+
+	t.Run("Ready member whose etcd endpoint is unhealthy gets its Pod recreated", func(t *testing.T) {
+		ctx := t.Context()
+		ec := baseCluster()
+		members := createReadyMembers(ec, 3)
+
+		objs := make([]client.Object, 0, 1+2*len(members))
+		objs = append(objs, ec)
+		pods := make([]*corev1.Pod, 0, len(members))
+		for i := range members {
+			objs = append(objs, &members[i])
+			pod, err := buildMemberPod(ec, &members[i], "", etcdClusterStateExisting, "", scheme)
+			require.NoError(t, err)
+			pods = append(pods, pod)
+			objs = append(objs, pod)
+		}
+		fakeClient := fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithStatusSubresource(&ecv1alpha1.EtcdMember{}).
+			WithObjects(objs...).
+			Build()
+		r := &EtcdClusterReconciler{Client: fakeClient, Scheme: scheme, Recorder: events.NewFakeRecorder(10)}
+		// Every Pod is there, but etcd-1's endpoint answers unhealthy, so the
+		// cluster still has quorum while that one member has to be repaired.
+		health := &etcdutils.ClusterHealth{Healthy: true, Members: map[string]etcdutils.EpHealth{
+			"etcd-0": {Name: "etcd-0", Health: true},
+			"etcd-1": {Name: "etcd-1", Health: false},
+			"etcd-2": {Name: "etcd-2", Health: true},
+		}}
+		state := &reconcileState{cluster: ec, members: members, pods: pods, health: health}
+
+		res, err := r.dispatch(ctx, state)
+		require.NoError(t, err)
+		assert.Equal(t, ctrl.Result{RequeueAfter: requeueDuration}, res)
+
+		got := &ecv1alpha1.EtcdMember{}
+		require.NoError(t, fakeClient.Get(ctx, client.ObjectKey{Name: "etcd-1", Namespace: ec.Namespace}, got))
+		assert.Equal(t, ecv1alpha1.EtcdMemberRecreating, got.Status.Phase)
+
+		// The ladder deletes the unhealthy Pod; the next reconcile creates it
+		// again, so only the two healthy members keep theirs for now.
+		podList := &corev1.PodList{}
+		require.NoError(t, fakeClient.List(ctx, podList, client.InNamespace(ec.Namespace)))
+		names := make([]string, 0, len(podList.Items))
+		for i := range podList.Items {
+			names = append(names, podList.Items[i].Name)
+		}
+		assert.ElementsMatch(t, []string{"etcd-0", "etcd-2"}, names)
+
+		// The healthy members are untouched.
+		for _, name := range []string{"etcd-0", "etcd-2"} {
+			require.NoError(t, fakeClient.Get(ctx, client.ObjectKey{Name: name, Namespace: ec.Namespace}, got))
+			assert.Equal(t, ecv1alpha1.EtcdMemberReady, got.Status.Phase, "member %s phase", name)
+		}
+	})
 	t.Run("Not-ready member stops the loop before scale-out is attempted", func(t *testing.T) {
 		ctx := t.Context()
 		ec := baseCluster()
@@ -794,7 +930,14 @@ func TestDispatch(t *testing.T) {
 			WithObjects(ec, &ready).
 			Build()
 		r := &EtcdClusterReconciler{Client: fakeClient, Scheme: scheme}
-		state := &reconcileState{cluster: ec, members: []ecv1alpha1.EtcdMember{ready}}
+		// The Ready member keeps its Pod: a Ready member without one is
+		// repaired by step 6 and never reaches scale-out (#560).
+		state := &reconcileState{
+			cluster: ec,
+			members: []ecv1alpha1.EtcdMember{ready},
+			pods:    []*corev1.Pod{makeConfigDriftPod(ec, 0, EtcdClusterHash(ec, ""))},
+			health:  &etcdutils.ClusterHealth{Healthy: true},
+		}
 
 		res, err := r.dispatch(ctx, state)
 		assert.NoError(t, err)
