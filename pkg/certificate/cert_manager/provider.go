@@ -33,13 +33,40 @@ const (
 
 type CertManagerProvider struct {
 	client.Client
+	maxRetries    int
+	retryInterval time.Duration
 }
 
 var _ interfaces.Provider = (*CertManagerProvider)(nil)
 
 func New(c client.Client) interfaces.Provider {
 	return &CertManagerProvider{
-		c,
+		Client: c,
+	}
+}
+
+func (cm *CertManagerProvider) getMaxRetries() int {
+	if cm.maxRetries > 0 {
+		return cm.maxRetries
+	}
+	return interfaces.MaxRetries
+}
+
+func (cm *CertManagerProvider) getRetryInterval() time.Duration {
+	if cm.retryInterval > 0 {
+		return cm.retryInterval
+	}
+	return interfaces.RetryInterval
+}
+
+func waitRetry(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
 	}
 }
 
@@ -66,22 +93,30 @@ func (cm *CertManagerProvider) EnsureCertificateSecret(ctx context.Context, secr
 		secretKey.Name, secretKey.Namespace)
 
 	err = cm.checkCertificateStatus(secretKey.Name, secretKey.Namespace, ctx)
-	if err != nil && !errors.Is(err, interfaces.ErrUnknown) {
-		for try := range interfaces.MaxRetries {
+	if err != nil {
+		if errors.Is(err, interfaces.ErrUnknown) {
+			return err
+		}
+
+		for try := range cm.getMaxRetries() {
 			// Wait for the certificate to be in "Ready" state
 			// Reference: https://cert-manager.io/docs/usage/certificate/#inner-workings-diagram-for-developers
-			log.Printf("Certificate Status: retry attempt %v, after %v, error: %v", try, interfaces.RetryInterval, err)
-			time.Sleep(interfaces.RetryInterval)
+			log.Printf("Certificate Status: retry attempt %v, after %v, error: %v",
+				try, cm.getRetryInterval(), err)
+			if waitErr := waitRetry(ctx, cm.getRetryInterval()); waitErr != nil {
+				return waitErr
+			}
 			err = cm.checkCertificateStatus(secretKey.Name, secretKey.Namespace, ctx)
 			if err == nil {
 				break
+			}
+			if errors.Is(err, interfaces.ErrUnknown) {
+				return err
 			}
 		}
 		if err != nil {
 			return err
 		}
-	} else {
-		return err
 	}
 
 	log.Printf("Certificate Status: %s ready in namespace: %s, validating associated secret...",
@@ -91,10 +126,11 @@ func (cm *CertManagerProvider) EnsureCertificateSecret(ctx context.Context, secr
 	if err != nil {
 		if k8serrors.IsNotFound(err) {
 			return err
-		} else {
-			return fmt.Errorf("invalid certificate secret: %s present in namespace: %s, please delete and try again.\nError: %s",
-				secretKey.Name, secretKey.Namespace, err)
 		}
+		return fmt.Errorf(
+			"invalid certificate secret: %s present in namespace: %s, please delete and try again.\nError: %w",
+			secretKey.Name, secretKey.Namespace, err,
+		)
 	}
 
 	log.Printf("Valid certificate secret: %s already present in namespace: %s", secretKey.Name, secretKey.Namespace)
@@ -103,25 +139,34 @@ func (cm *CertManagerProvider) EnsureCertificateSecret(ctx context.Context, secr
 
 func (cm *CertManagerProvider) ValidateCertificateSecret(ctx context.Context, secretKey client.ObjectKey,
 	_ *interfaces.Config) error {
-	var err error
 	secret := &corev1.Secret{}
-	err = cm.Get(ctx, secretKey, secret)
-	if err != nil && k8serrors.IsNotFound(err) {
-		for try := range interfaces.MaxRetries {
+
+	err := cm.Get(ctx, secretKey, secret)
+	if err != nil {
+		if !k8serrors.IsNotFound(err) {
+			return err
+		}
+
+		for try := range cm.getMaxRetries() {
 			// Wait for cert-manager reconciler to create the associated certificate secret
 			// Reference: https://cert-manager.io/docs/usage/certificate/#inner-workings-diagram-for-developers
-			log.Printf("Valid certificate secret: retry attempt %v, after %v, error: %v", try+1, interfaces.RetryInterval, err)
-			time.Sleep(interfaces.RetryInterval)
+			log.Printf("Valid certificate secret: retry attempt %v, after %v, error: %v",
+				try+1, cm.getRetryInterval(), err)
+			if waitErr := waitRetry(ctx, cm.getRetryInterval()); waitErr != nil {
+				return waitErr
+			}
 			err = cm.Get(ctx, secretKey, secret)
 			if err == nil {
 				break
 			}
+			if !k8serrors.IsNotFound(err) {
+				return err
+			}
 		}
+
 		if err != nil {
 			return err
 		}
-	} else {
-		return err
 	}
 
 	certificateData, exists := secret.Data["tls.crt"]
@@ -251,11 +296,18 @@ func (cm *CertManagerProvider) checkCertificateStatus(certificateName, namespace
 	}
 	cmStatus := cmCertificate.Status.Conditions
 	for _, condition := range cmStatus {
+		if condition.Type == certmanagerv1.CertificateConditionReady {
+			if condition.Status == cmmeta.ConditionTrue {
+				log.Printf("Certificate Ready: %v (Reason: %s, Message: %s)\n",
+					condition.Status, condition.Reason, condition.Message)
+				return nil
+			}
+			return fmt.Errorf("certificate not ready: %v (Reason: %s, Message: %s), error: %w",
+				condition.Status, condition.Reason, condition.Message, interfaces.ErrPending)
+		}
+	}
+	for _, condition := range cmStatus {
 		switch condition.Type {
-		case certmanagerv1.CertificateConditionReady:
-			log.Printf("Certificate Ready: %v (Reason: %s, Message: %s)\n",
-				condition.Status, condition.Reason, condition.Message)
-			return nil
 		case certmanagerv1.CertificateConditionIssuing:
 			return fmt.Errorf("certificate Issuing: %v (Reason: %s, Message: %s), error: %w",
 				condition.Status, condition.Reason, condition.Message, interfaces.ErrPending)
@@ -264,7 +316,7 @@ func (cm *CertManagerProvider) checkCertificateStatus(certificateName, namespace
 				condition.Status, condition.Reason, condition.Message, interfaces.ErrUnknown)
 		}
 	}
-	return nil
+	return fmt.Errorf("certificate has no status conditions: %w", interfaces.ErrPending)
 }
 
 // checkIssuerExists checks for if the provided issuer is present in the namespace/cluster
