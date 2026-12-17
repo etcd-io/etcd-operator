@@ -719,6 +719,235 @@ func TestMarkMemberTerminating(t *testing.T) {
 	assert.NoError(t, r.markMemberTerminating(ctx, member))
 }
 
+func TestMarkMemberRecreating(t *testing.T) {
+	scheme := leaveTestScheme(t)
+
+	t.Run("sets Phase=Recreating and keeps RecreateCount", func(t *testing.T) {
+		ctx := t.Context()
+		member := leaveTestMember(0)
+		member.Status.Phase = ecv1alpha1.EtcdMemberReady
+		member.Status.RecreateCount = 2
+
+		fakeClient := fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithStatusSubresource(&ecv1alpha1.EtcdMember{}).
+			WithObjects(member).
+			Build()
+		r := &EtcdClusterReconciler{Client: fakeClient, Scheme: scheme}
+
+		require.NoError(t, r.markMemberRecreating(ctx, member))
+
+		got := &ecv1alpha1.EtcdMember{}
+		require.NoError(t, fakeClient.Get(ctx, client.ObjectKeyFromObject(member), got))
+		assert.Equal(t, ecv1alpha1.EtcdMemberRecreating, got.Status.Phase)
+		assert.Equal(t, int32(2), got.Status.RecreateCount, "the recreate budget must survive the transition")
+	})
+
+	t.Run("Already Recreating member needs no write", func(t *testing.T) {
+		ctx := t.Context()
+		member := leaveTestMember(0)
+		member.Status.Phase = ecv1alpha1.EtcdMemberRecreating
+
+		fakeClient := fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithObjects(member).
+			WithInterceptorFuncs(interceptor.Funcs{
+				SubResourceUpdate: func(_ context.Context, _ client.Client, _ string, _ client.Object, _ ...client.SubResourceUpdateOption) error {
+					return errors.New("must not write")
+				},
+			}).
+			Build()
+		r := &EtcdClusterReconciler{Client: fakeClient, Scheme: scheme}
+
+		assert.NoError(t, r.markMemberRecreating(ctx, member))
+	})
+}
+
+func TestPickUnhealthyReadyMember(t *testing.T) {
+	ec := &ecv1alpha1.EtcdCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "etcd", Namespace: "default", UID: "1"},
+		Spec:       ecv1alpha1.EtcdClusterSpec{Size: 3, Version: testEtcdVersion},
+	}
+	now := metav1.Now()
+
+	member := func(ordinal int, phase ecv1alpha1.EtcdMemberPhase) ecv1alpha1.EtcdMember {
+		m := leaveTestMember(ordinal)
+		m.Status.Phase = phase
+		return *m
+	}
+	deletingMember := func(ordinal int, phase ecv1alpha1.EtcdMemberPhase) ecv1alpha1.EtcdMember {
+		m := member(ordinal, phase)
+		m.DeletionTimestamp = &now
+		m.Finalizers = []string{memberCleanupFinalizer}
+		return m
+	}
+	deletingPod := func(ordinal int) *corev1.Pod {
+		p := leaveTestPod(ordinal)
+		p.DeletionTimestamp = &now
+		p.Finalizers = []string{"kubernetes"}
+		return p
+	}
+	// health reports each listed ordinal's endpoint as healthy or not; an
+	// ordinal left out has no entry in the report at all.
+	health := func(byOrdinal map[int]bool) *etcdutils.ClusterHealth {
+		members := make(map[string]etcdutils.EpHealth, len(byOrdinal))
+		for ordinal, healthy := range byOrdinal {
+			name := etcdMemberName(ec.Name, ordinal)
+			members[name] = etcdutils.EpHealth{Name: name, Health: healthy}
+		}
+		return &etcdutils.ClusterHealth{Healthy: true, Members: members}
+	}
+	// healthWithLeader is the same report, with leaderOrdinal reporting
+	// itself as the leader the way findLeaderName reads it.
+	healthWithLeader := func(byOrdinal map[int]bool, leaderOrdinal int) *etcdutils.ClusterHealth {
+		h := health(byOrdinal)
+		for ordinal := range byOrdinal {
+			name := etcdMemberName(ec.Name, ordinal)
+			ep := h.Members[name]
+			ep.Status = &clientv3.StatusResponse{
+				Header: &etcdserverpb.ResponseHeader{MemberId: uint64(ordinal)},
+				Leader: uint64(leaderOrdinal),
+			}
+			h.Members[name] = ep
+		}
+		return h
+	}
+
+	tests := []struct {
+		name    string
+		members []ecv1alpha1.EtcdMember
+		pods    []*corev1.Pod
+		health  *etcdutils.ClusterHealth
+		want    string // member name, "" for nil
+	}{
+		{
+			name:    "Ready member with a healthy Pod is left alone",
+			members: []ecv1alpha1.EtcdMember{member(0, ecv1alpha1.EtcdMemberReady)},
+			pods:    []*corev1.Pod{leaveTestPod(0)},
+			health:  health(map[int]bool{0: true}),
+			want:    "",
+		},
+		{
+			name:    "Ready member whose Pod is gone needs recreation",
+			members: []ecv1alpha1.EtcdMember{member(0, ecv1alpha1.EtcdMemberReady)},
+			health:  health(map[int]bool{}),
+			want:    "etcd-0",
+		},
+		{
+			name:    "Ready member whose Pod is terminating needs recreation",
+			members: []ecv1alpha1.EtcdMember{member(0, ecv1alpha1.EtcdMemberReady)},
+			pods:    []*corev1.Pod{deletingPod(0)},
+			health:  health(map[int]bool{0: true}),
+			want:    "etcd-0",
+		},
+		{
+			name:    "Ready member whose etcd endpoint is unhealthy needs repair",
+			members: []ecv1alpha1.EtcdMember{member(0, ecv1alpha1.EtcdMemberReady)},
+			pods:    []*corev1.Pod{leaveTestPod(0)},
+			health:  health(map[int]bool{0: false}),
+			want:    "etcd-0",
+		},
+		{
+			name:    "Ready member missing from the health report is left alone",
+			members: []ecv1alpha1.EtcdMember{member(0, ecv1alpha1.EtcdMemberReady)},
+			pods:    []*corev1.Pod{leaveTestPod(0)},
+			health:  health(map[int]bool{}),
+			want:    "",
+		},
+		{
+			name:    "no health report at all leaves a Ready member with its Pod alone",
+			members: []ecv1alpha1.EtcdMember{member(0, ecv1alpha1.EtcdMemberReady)},
+			pods:    []*corev1.Pod{leaveTestPod(0)},
+			want:    "",
+		},
+		{
+			name: "lowest ordinal wins",
+			members: []ecv1alpha1.EtcdMember{
+				member(0, ecv1alpha1.EtcdMemberReady),
+				member(1, ecv1alpha1.EtcdMemberReady),
+				member(2, ecv1alpha1.EtcdMemberReady),
+			},
+			pods:   []*corev1.Pod{leaveTestPod(0), leaveTestPod(1), leaveTestPod(2)},
+			health: health(map[int]bool{0: true, 1: false, 2: false}),
+			want:   "etcd-1",
+		},
+		{
+			name: "the leader is repaired last",
+			members: []ecv1alpha1.EtcdMember{
+				member(0, ecv1alpha1.EtcdMemberReady),
+				member(1, ecv1alpha1.EtcdMemberReady),
+				member(2, ecv1alpha1.EtcdMemberReady),
+			},
+			pods:   []*corev1.Pod{leaveTestPod(0), leaveTestPod(1), leaveTestPod(2)},
+			health: healthWithLeader(map[int]bool{0: false, 1: true, 2: false}, 0),
+			want:   "etcd-2",
+		},
+		{
+			name: "the leader is repaired when it is the only candidate",
+			members: []ecv1alpha1.EtcdMember{
+				member(0, ecv1alpha1.EtcdMemberReady),
+				member(1, ecv1alpha1.EtcdMemberReady),
+			},
+			pods:   []*corev1.Pod{leaveTestPod(0), leaveTestPod(1)},
+			health: healthWithLeader(map[int]bool{0: false, 1: true}, 0),
+			want:   "etcd-0",
+		},
+		{
+			name:    "Pending member without a Pod is left to provisioning",
+			members: []ecv1alpha1.EtcdMember{member(0, ecv1alpha1.EtcdMemberPending)},
+			want:    "",
+		},
+		{
+			name:    "Provisioning member without a Pod is left to provisioning",
+			members: []ecv1alpha1.EtcdMember{member(0, ecv1alpha1.EtcdMemberProvisioning)},
+			want:    "",
+		},
+		{
+			name:    "Recreating member is already being repaired",
+			members: []ecv1alpha1.EtcdMember{member(0, ecv1alpha1.EtcdMemberRecreating)},
+			pods:    []*corev1.Pod{leaveTestPod(0)},
+			health:  health(map[int]bool{0: false}),
+			want:    "",
+		},
+		{
+			name:    "Replacing member is deliberately without a Pod",
+			members: []ecv1alpha1.EtcdMember{member(0, ecv1alpha1.EtcdMemberReplacing)},
+			want:    "",
+		},
+		{
+			name:    "member being deleted is never recreated",
+			members: []ecv1alpha1.EtcdMember{deletingMember(0, ecv1alpha1.EtcdMemberReady)},
+			want:    "",
+		},
+		{
+			name: "a member being deleted does not hide a later one",
+			members: []ecv1alpha1.EtcdMember{
+				deletingMember(0, ecv1alpha1.EtcdMemberReady),
+				member(1, ecv1alpha1.EtcdMemberReady),
+			},
+			want: "etcd-1",
+		},
+		{
+			name:    "no members at all",
+			members: nil,
+			want:    "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			state := &reconcileState{cluster: ec, members: tt.members, pods: tt.pods, health: tt.health}
+			got := pickUnhealthyReadyMember(state)
+			if tt.want == "" {
+				assert.Nil(t, got)
+				return
+			}
+			require.NotNil(t, got)
+			assert.Equal(t, tt.want, got.Name)
+		})
+	}
+}
+
 func TestPickMemberToUpdate(t *testing.T) {
 	expectedHash := "abc123def456"
 	staleHash := "fed654cba321"
