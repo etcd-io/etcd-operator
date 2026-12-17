@@ -42,6 +42,8 @@ func addKnownTypes(s *runtime.Scheme) error {
 		&EtcdClusterList{},
 		&EtcdMember{},
 		&EtcdMemberList{},
+		&EtcdHealthMonitor{},
+		&EtcdHealthMonitorList{},
 	)
 	metav1.AddToGroupVersion(s, GroupVersion)
 	return nil

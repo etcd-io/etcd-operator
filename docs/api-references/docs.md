@@ -11,6 +11,8 @@ Package v1alpha1 contains API Schema definitions for the operator v1alpha1 API g
 ### Resource Types
 - [EtcdCluster](#etcdcluster)
 - [EtcdClusterList](#etcdclusterlist)
+- [EtcdHealthMonitor](#etcdhealthmonitor)
+- [EtcdHealthMonitorList](#etcdhealthmonitorlist)
 - [EtcdMember](#etcdmember)
 - [EtcdMemberList](#etcdmemberlist)
 
@@ -115,6 +117,63 @@ _Appears in:_
 | `podTemplate` _[PodTemplate](#podtemplate)_ | PodTemplate is the pod template to use for the etcd cluster. |  |  |
 | `paused` _boolean_ | Paused lets a human operator pause EtcdClusterReconciler's reconciliation<br />of this cluster, so they can debug or repair by hand without the<br />controller fighting them over the same Pods, PVCs, or etcd membership.<br />While paused, no mutating action runs — including CORRUPT/NOSPACE<br />remediation and lost-quorum recovery — but the always-on, read-only<br />status/health refresh keeps running so observability doesn't go stale. |  | Optional: \{\} <br /> |
 | `allowVersionUpgradeOnRepair` _boolean_ | AllowVersionUpgradeOnRepair lets a human operator unblock a member that<br />is stuck in a repair loop and can never become Ready, which would<br />otherwise permanently block the upgrade phase (it only runs once every<br />member is Ready). While set, every repair recreate of a member's Pod<br />also brings that member to Version, instead of leaving it pinned at<br />the member's current running version until the dedicated upgrade<br />phase gets to it one member at a time. Off by default; the operator<br />should turn it back off once the cluster is healthy again. |  | Optional: \{\} <br /> |
+| `monitorInterval` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#duration-v1-meta)_ | MonitorInterval controls how often the health monitor runs. | 30s | Format: duration <br />Optional: \{\} <br /> |
+
+
+
+
+#### EtcdHealthMonitor
+
+
+
+EtcdHealthMonitor is the Schema for the etcdhealthmonitors API.
+
+
+
+_Appears in:_
+- [EtcdHealthMonitorList](#etcdhealthmonitorlist)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `apiVersion` _string_ | `operator.etcd.io/v1alpha1` | | |
+| `kind` _string_ | `EtcdHealthMonitor` | | |
+| `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
+| `spec` _[EtcdHealthMonitorSpec](#etcdhealthmonitorspec)_ |  |  |  |
+
+
+#### EtcdHealthMonitorList
+
+
+
+EtcdHealthMonitorList contains a list of EtcdHealthMonitor.
+
+
+
+
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `apiVersion` _string_ | `operator.etcd.io/v1alpha1` | | |
+| `kind` _string_ | `EtcdHealthMonitorList` | | |
+| `metadata` _[ListMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#listmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
+| `items` _[EtcdHealthMonitor](#etcdhealthmonitor) array_ |  |  |  |
+
+
+#### EtcdHealthMonitorSpec
+
+
+
+EtcdHealthMonitorSpec defines the desired state of EtcdHealthMonitor.
+
+
+
+_Appears in:_
+- [EtcdHealthMonitor](#etcdhealthmonitor)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `clusterName` _string_ | ClusterName is the owning EtcdCluster's name (same namespace). |  | MinLength: 1 <br /> |
+| `monitorInterval` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#duration-v1-meta)_ | MonitorInterval controls how often the health monitor runs. |  | Format: duration <br /> |
 
 
 
