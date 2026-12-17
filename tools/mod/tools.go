@@ -12,9 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Derived from etcd's tools/mod/tools.go.
-// Copyright 2016 The etcd Authors
-
 //go:build tools
 
 // This file implements that pattern:

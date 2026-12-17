@@ -12,9 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Derived from etcd's tools/mod/doc.go.
-// Copyright 2024 The etcd Authors
-
 // As this directory implements the pattern for tracking tool dependencies as documented here:
 // https://go.dev/wiki/Modules#how-can-i-track-tool-dependencies-for-a-module, it doesn't
 // contain any valid go source code in the directory directly. This would break scripts for
