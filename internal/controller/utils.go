@@ -313,28 +313,31 @@ func parseValidityDuration(customizedDuration string, defaultDuration time.Durat
 	if customizedDuration == "" {
 		return defaultDuration, nil
 	}
-	var days time.Duration
+	var durationFromDays time.Duration
 	rest := customizedDuration
 	if m := validityDurationDayPrefix.FindStringSubmatch(customizedDuration); m != nil {
 		n, err := strconv.ParseInt(m[1], 10, 64)
-		if err != nil || n > maxValidityDays {
+		if err != nil {
+			return 0, fmt.Errorf("failed to parse ValidityDuration %q: %w", customizedDuration, err)
+		}
+		if n > maxValidityDays {
 			return 0, fmt.Errorf("failed to parse ValidityDuration %q: day count out of range", customizedDuration)
 		}
-		days = time.Duration(n) * 24 * time.Hour
+		durationFromDays = time.Duration(n) * 24 * time.Hour
 		rest = customizedDuration[len(m[0]):]
 	}
 	var duration time.Duration
 	if rest != "" {
-		d, err := time.ParseDuration(rest)
+		durationFromRest, err := time.ParseDuration(rest)
 		if err != nil {
 			return 0, fmt.Errorf("failed to parse ValidityDuration: %w", err)
 		}
-		if d < 0 || d > math.MaxInt64-days {
+		if durationFromRest < 0 || durationFromRest > math.MaxInt64-durationFromDays {
 			return 0, fmt.Errorf("failed to parse ValidityDuration %q: out of range", customizedDuration)
 		}
-		duration = d
+		duration = durationFromRest
 	}
-	duration += days
+	duration += durationFromDays
 	if duration < minValidityDuration {
 		return 0, fmt.Errorf("failed to parse ValidityDuration %q: must be at least %s", customizedDuration, minValidityDuration)
 	}
