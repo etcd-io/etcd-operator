@@ -76,9 +76,10 @@ type EtcdClusterSpec struct {
 	// +optional
 	AllowVersionUpgradeOnRepair bool `json:"allowVersionUpgradeOnRepair,omitempty"`
 	// MonitorInterval controls how often the health monitor runs.
+	// If unset, it defaults to the value provided via the controller's
+	// --monitor-interval flag, which itself defaults to "30s".
 	// +kubebuilder:validation:Format=duration
-	// +kubebuilder:default="30s"
-	// +kubebuilder:validation:XValidation:rule="self > duration('1s')",message="monitorInterval must be positive"
+	// +kubebuilder:validation:XValidation:rule="self >= duration('1s')",message="monitorInterval must be positive"
 	// +optional
 	MonitorInterval *metav1.Duration `json:"monitorInterval,omitempty"`
 }

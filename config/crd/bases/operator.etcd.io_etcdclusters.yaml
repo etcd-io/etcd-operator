@@ -71,14 +71,15 @@ spec:
                   --image-registry flag, which itself defaults to "gcr.io/etcd-development/etcd".
                 type: string
               monitorInterval:
-                default: 30s
-                description: MonitorInterval controls how often the health monitor
-                  runs.
+                description: |-
+                  MonitorInterval controls how often the health monitor runs.
+                  If unset, it defaults to the value provided via the controller's
+                  --monitor-interval flag, which itself defaults to "30s".
                 format: duration
                 type: string
                 x-kubernetes-validations:
                 - message: monitorInterval must be positive
-                  rule: self > duration('1s')
+                  rule: self >= duration('1s')
               paused:
                 description: |-
                   Paused lets a human operator pause EtcdClusterReconciler's reconciliation

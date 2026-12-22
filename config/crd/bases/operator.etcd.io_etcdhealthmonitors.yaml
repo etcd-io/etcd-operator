@@ -53,7 +53,7 @@ spec:
                 type: string
                 x-kubernetes-validations:
                 - message: monitorInterval must be positive
-                  rule: self > duration('1s')
+                  rule: self >= duration('1s')
             required:
             - clusterName
             - monitorInterval
