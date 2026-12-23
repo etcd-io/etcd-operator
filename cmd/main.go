@@ -20,6 +20,7 @@ import (
 	"crypto/tls"
 	"flag"
 	"os"
+	"time"
 
 	certv1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -64,6 +65,7 @@ func main() {
 	var enableHTTP2 bool
 	var serviceDNSDomain string
 	var concurrency int
+	var monitorInterval time.Duration
 	var tlsOpts []func(*tls.Config)
 	flag.StringVar(&imageRegistry, "image-registry", controller.DefaultImageRegistry,
 		"The container registry to pull etcd images from. Defaults to "+controller.DefaultImageRegistry+".")
@@ -84,6 +86,9 @@ func main() {
 			"Set this to the kubelet's --cluster-domain value to use the full FQDN form <pod>.<svc>.<ns>.svc.<domain>.")
 	flag.IntVar(&concurrency, "concurrency", 100,
 		"The maximum number of concurrent Reconciles which can be run by the EtcdCluster controller. Must be >= 1.")
+	flag.DurationVar(&monitorInterval, "monitor-interval", controller.DefaultMonitorInterval,
+		"Default health monitoring interval for EtcdClusters that do not specify spec.monitorInterval. "+
+			"Must be >= 1s. Defaults to "+controller.DefaultMonitorInterval.String()+".")
 	opts := zap.Options{
 		Development: true,
 	}
@@ -94,6 +99,10 @@ func main() {
 
 	if concurrency < 1 {
 		setupLog.Error(nil, "invalid --concurrency value, must be >= 1", "concurrency", concurrency)
+		os.Exit(1)
+	}
+	if monitorInterval < time.Second {
+		setupLog.Error(nil, "invalid --monitor-interval value, must be >= 1s", "monitorInterval", monitorInterval)
 		os.Exit(1)
 	}
 
@@ -163,11 +172,11 @@ func main() {
 	}
 
 	if err = (&controller.EtcdClusterReconciler{
-		Client:           mgr.GetClient(),
-		Scheme:           mgr.GetScheme(),
-		ImageRegistry:    imageRegistry,
-		ServiceDNSDomain: serviceDNSDomain,
-
+		Client:                  mgr.GetClient(),
+		Scheme:                  mgr.GetScheme(),
+		ImageRegistry:           imageRegistry,
+		ServiceDNSDomain:        serviceDNSDomain,
+		MonitorInterval:         monitorInterval,
 		MaxConcurrentReconciles: concurrency,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "EtcdCluster")

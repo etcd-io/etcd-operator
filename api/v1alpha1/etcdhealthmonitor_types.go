@@ -26,7 +26,7 @@ type EtcdHealthMonitorSpec struct {
 	ClusterName string `json:"clusterName"`
 	// MonitorInterval controls how often the health monitor runs.
 	// +kubebuilder:validation:Format=duration
-	// +kubebuilder:validation:XValidation:rule="self > duration('1s')",message="monitorInterval must be positive"
+	// +kubebuilder:validation:XValidation:rule="self >= duration('1s')",message="monitorInterval must be positive"
 	MonitorInterval metav1.Duration `json:"monitorInterval"`
 }
 

@@ -36,7 +36,7 @@ const (
 //   - Size: scaling is handled separately from configuration.
 //   - Version: upgrades roll one member at a time elsewhere.
 //   - PodTemplate.Metadata: applied in place without a Pod roll.
-//   - Paused, AllowVersionUpgradeOnRepair: operator knobs, not Pod config.
+//   - Paused, AllowVersionUpgradeOnRepair, MonitorInterval: operator knobs, not Pod config.
 //
 // Because the input is this private struct rather than EtcdClusterSpec
 // itself, cosmetic API changes (renaming unrelated fields, adding new

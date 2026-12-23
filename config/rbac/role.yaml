@@ -62,6 +62,7 @@ rules:
   - operator.etcd.io
   resources:
   - etcdclusters
+  - etcdhealthmonitors
   - etcdmembers
   verbs:
   - create

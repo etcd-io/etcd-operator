@@ -50,6 +50,11 @@ const (
 	// DefaultImageRegistry is the fallback container image registry used by
 	// the CLI flag default and by tests that wire an EtcdClusterReconciler.
 	DefaultImageRegistry = "gcr.io/etcd-development/etcd"
+
+	// DefaultMonitorInterval is the fallback health monitoring interval used by
+	// the --monitor-interval CLI flag default and when
+	// EtcdClusterReconciler.MonitorInterval is unset.
+	DefaultMonitorInterval = 30 * time.Second
 )
 
 type etcdClusterState string

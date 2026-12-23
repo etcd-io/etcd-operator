@@ -20,6 +20,7 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -71,6 +72,10 @@ type EtcdClusterReconciler struct {
 	// member FQDNs and default cert SANs. See the --service-dns-domain flag.
 	// Empty means the short form `<pod>.<svc>.<ns>.svc` is used.
 	ServiceDNSDomain string
+	// MonitorInterval is the default health monitoring interval used when an
+	// EtcdCluster does not specify spec.monitorInterval. Values <= 0 fall back
+	// to DefaultMonitorInterval.
+	MonitorInterval time.Duration
 	// MaxConcurrentReconciles is the maximum number of concurrent Reconciles.
 	// Values <= 0 fall back to the controller-runtime default (1).
 	MaxConcurrentReconciles int
@@ -93,6 +98,7 @@ type reconcileState struct {
 // +kubebuilder:rbac:groups=operator.etcd.io,resources=etcdmembers,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=operator.etcd.io,resources=etcdmembers/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=operator.etcd.io,resources=etcdmembers/finalizers,verbs=update
+// +kubebuilder:rbac:groups=operator.etcd.io,resources=etcdhealthmonitors,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=core,resources=pods,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=core,resources=persistentvolumeclaims,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=core,resources=services,verbs=get;list;watch;create;update;patch;delete
@@ -357,9 +363,10 @@ func (r *EtcdClusterReconciler) validateStorageSpec(ctx context.Context, ec *ecv
 
 // ensureClusterPrereqs generates the client/server/peer certificates (if
 // enabled), builds the operator's etcd-client TLS config from the server
-// certificate, and ensures the headless Service exists. Runs unconditionally
-// every reconcile, the same way the always-on health refresh does (§4.2) —
-// it isn't a "policy" phase and so is never gated by member readiness.
+// certificate, ensures the headless Service exists, and creates/syncs the
+// owned EtcdHealthMonitor. Runs unconditionally every reconcile, the same way
+// the always-on health refresh does (§4.2) — it isn't a "policy" phase and so
+// is never gated by member readiness.
 func (r *EtcdClusterReconciler) ensureClusterPrereqs(ctx context.Context, s *reconcileState) error {
 	logger := log.FromContext(ctx)
 
@@ -393,7 +400,53 @@ func (r *EtcdClusterReconciler) ensureClusterPrereqs(ctx context.Context, s *rec
 	s.tlsConfig = clientTLS
 
 	// Service must exist before pods start so that headless DNS resolves.
-	return createHeadlessServiceIfNotExist(ctx, logger, r.Client, s.cluster, r.Scheme)
+	if err := createHeadlessServiceIfNotExist(ctx, logger, r.Client, s.cluster, r.Scheme); err != nil {
+		return err
+	}
+
+	return r.ensureHealthMonitor(ctx, s.cluster)
+}
+
+// ensureHealthMonitor ensures the 1:1 EtcdHealthMonitor owned by ec exists and
+// keeps its Spec.MonitorInterval synced with ec.Spec.MonitorInterval.
+func (r *EtcdClusterReconciler) ensureHealthMonitor(ctx context.Context, ec *ecv1alpha1.EtcdCluster) error {
+	logger := log.FromContext(ctx)
+
+	interval := r.MonitorInterval
+	if interval <= 0 {
+		interval = DefaultMonitorInterval
+	}
+	if ec.Spec.MonitorInterval != nil && ec.Spec.MonitorInterval.Duration > 0 {
+		interval = ec.Spec.MonitorInterval.Duration
+	}
+
+	monitor := &ecv1alpha1.EtcdHealthMonitor{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      ec.Name,
+			Namespace: ec.Namespace,
+		},
+	}
+
+	op, err := controllerutil.CreateOrUpdate(ctx, r.Client, monitor, func() error {
+		if monitor.Labels == nil {
+			monitor.Labels = make(map[string]string)
+		}
+
+		maps.Copy(monitor.Labels, clusterNameLabels(ec.Name))
+
+		if monitor.Spec.ClusterName == "" {
+			monitor.Spec.ClusterName = ec.Name
+		}
+		monitor.Spec.MonitorInterval = metav1.Duration{Duration: interval}
+		return controllerutil.SetControllerReference(ec, monitor, r.Scheme)
+	})
+	if err != nil {
+		return fmt.Errorf("failed to ensure EtcdHealthMonitor %s/%s: %w", ec.Namespace, ec.Name, err)
+	}
+	if op != controllerutil.OperationResultNone {
+		logger.Info("Ensured EtcdHealthMonitor", "operation", op, "monitorInterval", interval)
+	}
+	return nil
 }
 
 // refreshClusterState fetches the live etcd member list and cluster/member
@@ -930,6 +983,7 @@ func (r *EtcdClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	builder := ctrl.NewControllerManagedBy(mgr).
 		For(&ecv1alpha1.EtcdCluster{}).
 		Owns(&ecv1alpha1.EtcdMember{}).
+		Owns(&ecv1alpha1.EtcdHealthMonitor{}).
 		Owns(&corev1.Service{}).
 		Watches(&corev1.PersistentVolumeClaim{}, handler.EnqueueRequestsFromMapFunc(pvcClusterRequests))
 
