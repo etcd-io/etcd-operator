@@ -24,6 +24,7 @@ linters:
     - errcheck
     - goconst
     - gocyclo
+    - goheader
     - govet
     - ineffassign
     - lll
@@ -49,6 +50,8 @@ linters:
   settings:
     goconst:
       ignore-tests: true
+    goheader:
+      template-path: ${config-path}/hack/boilerplate/boilerplate.txt
     revive:
       rules:
         - name: comment-spacings
