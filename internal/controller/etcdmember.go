@@ -100,6 +100,18 @@ func (r *EtcdClusterReconciler) markMemberReplacing(ctx context.Context, member 
 	})
 }
 
+// markMemberRecreating persists Phase=Recreating on a member whose Pod has to
+// be rebuilt, if not already written. Idempotent across repeated dispatch
+// attempts.
+func (r *EtcdClusterReconciler) markMemberRecreating(ctx context.Context, member *ecv1alpha1.EtcdMember) error {
+	if member.Status.Phase == ecv1alpha1.EtcdMemberRecreating {
+		return nil
+	}
+	return r.updateEtcdMemberStatus(ctx, member, func(status *ecv1alpha1.EtcdMemberStatus) {
+		status.Phase = ecv1alpha1.EtcdMemberRecreating
+	})
+}
+
 // markMemberReady transitions the member to Phase=Ready and resets RecreateCount
 // to zero. It is called once a member's Pod is confirmed healthy and running the
 // expected version, signalling that it has fully rejoined the cluster.
@@ -892,6 +904,52 @@ func pickNotReadyMember(
 		}
 	}
 	return nil
+}
+
+// pickUnhealthyReadyMember returns the one Ready EtcdMember to start repairing
+// (§4.9 item 6), or nil when every Ready member is fine. Two rows of §4.6's
+// table qualify: its Pod is gone or already terminating (#560), or its Pod is
+// there while the health refresh reports its etcd endpoint unhealthy. No entry
+// in that report is not unhealthy — a refresh that failed outright surfaces as
+// an unhealthy cluster, which dispatch weighs separately. Every other phase,
+// and a member being deleted, already owns its Pod through the recovery
+// ladder. The current leader is taken last, so §4.5's transfer is only needed
+// when it is the only candidate; otherwise the lowest ordinal wins
+// (state.members is assumed sorted by ordinal).
+func pickUnhealthyReadyMember(state *reconcileState) *ecv1alpha1.EtcdMember {
+	var leaderName string
+	if state.health != nil {
+		leaderName = findLeaderName(state.health.Members)
+	}
+
+	var leaderCandidate *ecv1alpha1.EtcdMember
+	for i := range state.members {
+		member := &state.members[i]
+		if member.DeletionTimestamp != nil || member.Status.Phase != ecv1alpha1.EtcdMemberReady {
+			continue
+		}
+		pod := findPodForEtcdMember(state, member)
+		if pod != nil && pod.DeletionTimestamp == nil && !memberEndpointUnhealthy(state, member) {
+			continue
+		}
+		if leaderName != "" && member.Name == leaderName {
+			if leaderCandidate == nil {
+				leaderCandidate = member
+			}
+			continue
+		}
+		return member
+	}
+	return leaderCandidate
+}
+
+// memberEndpointUnhealthy reports whether the latest health refresh explicitly
+// found this member's etcd endpoint unhealthy. A member the report says
+// nothing about is not reported unhealthy: that's missing evidence, not
+// evidence of a problem.
+func memberEndpointUnhealthy(state *reconcileState, member *ecv1alpha1.EtcdMember) bool {
+	health, err := findHealthStatusForEtcdMember(state, member)
+	return err == nil && !health.Health
 }
 
 // findLeaderName returns the pod name of the current etcd leader by scanning healthInfo

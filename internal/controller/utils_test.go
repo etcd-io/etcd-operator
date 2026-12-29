@@ -114,10 +114,10 @@ func TestCreateHeadlessServiceIfNotExist(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// pvcClusterRequests — map operator-created PVC events to their cluster
+// objClusterRequests — map operator-created object events to their cluster
 // ---------------------------------------------------------------------------
 
-func TestPvcClusterRequests(t *testing.T) {
+func TestObjClusterRequests(t *testing.T) {
 	tests := []struct {
 		name string
 		pvc  corev1.PersistentVolumeClaim
@@ -143,6 +143,15 @@ func TestPvcClusterRequests(t *testing.T) {
 			want: nil,
 		},
 		{
+			name: "PVC with an empty cluster label maps to nothing",
+			pvc: corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{
+				Name:      "etcd-data-test-etcd-0",
+				Namespace: "default",
+				Labels:    map[string]string{ClusterNameLabel: ""},
+			}},
+			want: nil,
+		},
+		{
 			name: "PVC with unrelated labels maps to nothing",
 			pvc: corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{
 				Name:      "foreign-pvc",
@@ -154,7 +163,7 @@ func TestPvcClusterRequests(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := pvcClusterRequests(t.Context(), &tt.pvc)
+			got := objClusterRequests(t.Context(), &tt.pvc)
 			assert.Equal(t, tt.want, got)
 		})
 	}
