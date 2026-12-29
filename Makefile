@@ -79,8 +79,8 @@ manifests: controller-gen ## Generate WebhookConfiguration, ClusterRole and Cust
 	$(CONTROLLER_GEN) rbac:roleName=manager-role crd webhook paths="./..." output:crd:artifacts:config=config/crd/bases
 
 .PHONY: generate
-generate: controller-gen ## Generate code containing DeepCopy, DeepCopyInto, and DeepCopyObject method implementations.
-	$(CONTROLLER_GEN) object:headerFile="hack/boilerplate.go.txt" paths="./..."
+generate: controller-gen boilerplate ## Generate code containing DeepCopy, DeepCopyInto, and DeepCopyObject method implementations.
+	$(CONTROLLER_GEN) object:headerFile="$(LOCALBIN)/boilerplate.go.txt" paths="./..."
 
 .PHONY: fmt
 fmt: ## Run go fmt against code.
@@ -223,6 +223,15 @@ api-docs: crd-ref-docs ## Generate api references docs.
 LOCALBIN ?= $(shell pwd)/bin
 $(LOCALBIN):
 	mkdir -p $(LOCALBIN)
+
+.PHONY: boilerplate
+boilerplate: $(LOCALBIN)/boilerplate.go.txt $(LOCALBIN)/boilerplate.sh.txt ## Generate Go and shell license headers.
+
+$(LOCALBIN)/boilerplate.go.txt: hack/boilerplate/boilerplate.txt | $(LOCALBIN)
+	{ echo '/*'; cat "$<"; echo '*/'; } > "$@"
+
+$(LOCALBIN)/boilerplate.sh.txt: hack/boilerplate/boilerplate.txt | $(LOCALBIN)
+	sed 's/^/# /; s/^# $$/#/' "$<" > "$@"
 
 ## Tool Binaries
 KUBECTL ?= kubectl
