@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/util/retry"
@@ -190,4 +191,92 @@ func verifyEtcdHealthMonitor(
 		owner.UID != ec.UID {
 		t.Errorf("unexpected controller OwnerReference: %+v (want EtcdCluster %s/%s)", owner, ec.Name, ec.UID)
 	}
+}
+
+// TestEtcdHealthMonitorPodMissing verifies that EtcdHealthMonitorReconciler
+// reports Healthy when all member Pods exist and reports PodMissing when a
+// member Pod is manually deleted.
+func TestEtcdHealthMonitorPodMissing(t *testing.T) {
+	feature := features.New("etcd-health-monitor-pod-missing")
+	clusterName := "etcd-health-monitor-pod-missing"
+	podName := clusterName + "-0"
+
+	var healthyTransitionTime time.Time
+
+	feature.Setup(func(ctx context.Context, t *testing.T, c *envconf.Config) context.Context {
+		ec := &ecv1alpha1.EtcdCluster{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      clusterName,
+				Namespace: namespace,
+			},
+			Spec: ecv1alpha1.EtcdClusterSpec{
+				Size:            3,
+				Version:         etcdVersion,
+				MonitorInterval: &metav1.Duration{Duration: 5 * time.Second},
+			},
+		}
+		if err := c.Client().Resources().Create(ctx, ec); err != nil {
+			t.Fatalf("Failed to create EtcdCluster %s: %v", clusterName, err)
+		}
+		if err := waitForAllEtcdMemberReady(t, c, etcdClusterRef(clusterName, 3)); err != nil {
+			t.Fatalf("cluster %s did not become Ready: %v", clusterName, err)
+		}
+		return ctx
+	})
+
+	feature.Assess("EtcdHealthMonitor reports Healthy when all member Pods exist",
+		func(ctx context.Context, t *testing.T, c *envconf.Config) context.Context {
+			var hm ecv1alpha1.EtcdHealthMonitor
+			err := wait.For(func(ctx context.Context) (bool, error) {
+				if err := c.Client().Resources().Get(ctx, clusterName, namespace, &hm); err != nil {
+					if apierrors.IsNotFound(err) {
+						return false, nil
+					}
+					return false, err
+				}
+				return hm.Status.Healthy && hm.Status.LastTransitionTime != nil, nil
+			}, wait.WithTimeout(1*time.Minute), wait.WithInterval(2*time.Second))
+			if err != nil {
+				t.Fatalf("EtcdHealthMonitor %s did not report Healthy: %v (status=%+v)", clusterName, err, hm.Status)
+			}
+			if hm.Status.Reason != "" || hm.Status.Message != "" {
+				t.Errorf("expected empty Reason/Message when healthy, got reason=%q message=%q",
+					hm.Status.Reason, hm.Status.Message)
+			}
+			healthyTransitionTime = hm.Status.LastTransitionTime.Time
+			return ctx
+		})
+
+	feature.Assess("EtcdHealthMonitor reports PodMissing after a member Pod is manually deleted",
+		func(ctx context.Context, t *testing.T, c *envconf.Config) context.Context {
+			var pod corev1.Pod
+			if err := c.Client().Resources().Get(ctx, podName, namespace, &pod); err != nil {
+				t.Fatalf("Failed to get Pod %s: %v", podName, err)
+			}
+			if err := c.Client().Resources().Delete(ctx, &pod); err != nil {
+				t.Fatalf("Failed to delete Pod %s: %v", podName, err)
+			}
+
+			var hm ecv1alpha1.EtcdHealthMonitor
+			err := wait.For(func(ctx context.Context) (bool, error) {
+				if err := c.Client().Resources().Get(ctx, clusterName, namespace, &hm); err != nil {
+					return false, err
+				}
+				return !hm.Status.Healthy && hm.Status.Reason == controller.ReasonPodMissing, nil
+			}, wait.WithTimeout(1*time.Minute), wait.WithInterval(2*time.Second))
+			if err != nil {
+				t.Fatalf("EtcdHealthMonitor %s did not report PodMissing: %v (status=%+v)", clusterName, err, hm.Status)
+			}
+			if hm.Status.LastTransitionTime == nil || hm.Status.LastTransitionTime.Time.Before(healthyTransitionTime) {
+				t.Errorf("expected LastTransitionTime (%v) >= %v", hm.Status.LastTransitionTime, healthyTransitionTime)
+			}
+			return ctx
+		})
+
+	feature.Teardown(func(ctx context.Context, t *testing.T, c *envconf.Config) context.Context {
+		cleanupEtcdCluster(ctx, t, c, clusterName)
+		return ctx
+	})
+
+	_ = testEnv.Test(t, feature.Feature())
 }
